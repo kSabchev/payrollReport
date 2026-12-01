@@ -51,7 +51,7 @@ async function exportReport(from, to, storeId, user) {
       [bold("Приходи"), money(revenue, true)],
       [bold("Разходи"), money(expenses, true)],
       [bold("Приходи − разходи"), money(revenue - expenses, true)],
-      ...(lastBal == null ? [] : [[bold("Оборотни − разходи (последен ден)"), money(lastBal, true)]]),
+      ...(lastBal == null ? [] : [[bold("Остатък (последен ден)"), money(lastBal, true)]]),
       [],
       [bold("Приходи по колони")],
       ...rev.map((c) => [c.name, money(sum((d) => d.revenue[c.id] || 0))]),
