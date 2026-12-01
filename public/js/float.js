@@ -14,7 +14,8 @@ function renderFloat() {
   const last = S.days.findLast((d) => d.balance != null);
   $("#sumFloat").textContent = last ? m(last.balance) : "—";
   $("#sumFloat").className = last?.balance < 0 ? "neg" : "";
-  const cell = $("#floatCell");
+  const cell = $("#floatCell"), resetBtn = $("#floatResetBtn");
+  resetBtn.hidden = true;
   if (readOnly()) {
     $("#floatInfo").textContent = last ? `към ${short(last.date, true)} · сбор за ${S.meta.stores.length} магазина` : "няма данни за периода";
     cell.disabled = true; cell.title = "Изберете магазин, за да смените оборотните пари";
@@ -25,6 +26,9 @@ function renderFloat() {
   $("#floatInfo").textContent = last ? `към ${short(last.date, true)} · оборотни ${m(reset?.amount)}` : "няма данни за периода";
   cell.disabled = !(S.meta.isAdmin && f.current);
   cell.title = cell.disabled ? "" : "Смяна на оборотните пари за месеца";
+  // Нулирането за месеца още не е направено (напр. прозорецът на 1-во число е затворен с „По-късно“)
+  resetBtn.hidden = !(S.meta.isAdmin && f.pendingReset);
+  if (f.pendingReset) resetBtn.title = `Нулиране на оборотните пари от 1-во число (${monthLabel(f.pendingReset.date)})`;
 }
 
 const monthLabel = (s) => { const d = parse(s); return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`; };
@@ -58,20 +62,17 @@ function openFloat() {
   });
 }
 
-// Нулиране в началото на месеца за всички магазини, които още не са нулирани.
-// Пита се веднъж на сесия, докато админ не потвърди (на 1-во или 2-ро число).
-function askFloatReset() {
-  const pending = Object.values(S.meta.floats || {}).filter((f) => f.pendingReset);
-  if (!S.meta.isAdmin || !pending.length || dlg.open) return;
-  const key = "floatResetLater:" + pending[0].pendingReset.date;
-  if (sessionStorage.getItem(key)) return;
-  sessionStorage.setItem(key, "1");
+// Нулиране за избрания магазин от бутона „Нулирай“ в полето „Остатък“. Бутонът се вижда от
+// 1-во число (2-ро, ако 1-во е неделя), докато месецът не бъде нулиран; дотогава остатъкът
+// се прехвърля от предишния месец.
+function openFloatReset() {
+  const f = curFloat();
+  if (!f?.pendingReset) return;
   floatDialog({
-    title: "Нулиране на оборотните пари",
-    sub: `Започва ${monthLabel(pending[0].pendingReset.date)}. Да започне ли месецът с нова сума?`,
-    rows: pending.map((f) => ({ store: f.store, label: multiStore() ? f.name : "Оборотни пари", amount: f.default,
-      note: f.balance != null ? `остатък в момента ${m(f.balance)}` : "" })),
-    okLabel: "Нулирай", cancelLabel: "По-късно",
+    title: multiStore() ? `Нулиране на оборотните пари · ${esc(f.name)}` : "Нулиране на оборотните пари",
+    sub: `За ${monthLabel(f.pendingReset.date)}. Нулирането важи от ${short(f.pendingReset.date, true)} и остатъкът се преизчислява от тази дата.`,
+    rows: [{ store: f.store, label: "Оборотни пари", amount: f.default, note: f.balance != null ? `остатък в момента ${m(f.balance)}` : "" }],
+    okLabel: "Нулирай", cancelLabel: "Отказ",
     onOk: (store, amount) => api("/api/float", { store, action: "reset", amount }),
   });
 }

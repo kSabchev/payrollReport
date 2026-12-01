@@ -26,7 +26,6 @@ async function load(force) {
   render();
   askBackupProblem();
   askDbProblem();
-  askFloatReset();
 }
 
 function updateChrome() {
@@ -81,11 +80,12 @@ function bindChrome() {
   };
   $("#fromPick").onchange = pickRange;
   $("#toPick").onchange = pickRange;
-  // Разходи и Приходи горе водят към таблицата; Оборотни − разходи отваря смяната на сумата
+  // Разходи и Приходи горе водят към таблицата; Остатък отваря смяната на оборотните пари
   document.querySelector(".summary").onclick = (e) => {
     const b = e.target.closest("[data-sum]"); if (!b || b.disabled) return;
     if (b.dataset.sum === "float") openFloat(); else { S.tab = b.dataset.sum; render(); }
   };
+  $("#floatResetBtn").onclick = openFloatReset;
   $("#refresh").onclick = () => load(true);
   $("#printBtn").onclick = () => window.print();
   $("#exportBtn").onclick = exportExcel;
