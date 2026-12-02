@@ -65,7 +65,6 @@ button { cursor: pointer; }
 .tabs button.ghost:disabled { opacity: .6; }
 .tabs button.ghost[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
 .tabs .sync { margin-left: auto; align-self: center; font-size: 12px; color: var(--muted); padding-right: 4px; }
-.tabs .actions-row { display: inline-flex; gap: 6px; align-self: center; margin-bottom: 4px; }
 
 .alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 10px 14px;
   background: var(--surface); border: 1px solid var(--exp); border-left-width: 4px; border-radius: 8px; }
@@ -293,7 +292,6 @@ svg.chart .future .seg { opacity: .35; }
   .tabs { flex-wrap: wrap; }
   .tabs button { padding: 8px 12px; }
   .tabs .sync { display: none; }
-  .tabs .actions-row { width: 100%; display: flex; gap: 6px; padding: 6px 0; }
   .tablewrap { max-height: calc(100vh - 230px); }
   td { min-width: 70px; }
   td .v, td input, td button.cell { padding: 7px 6px; }

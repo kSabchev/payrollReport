@@ -47,14 +47,13 @@ function updateChrome() {
   sp.innerHTML = (multiStore() ? `<option value="all">Всички магазини</option>` : "") +
     S.meta.stores.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("");
   sp.value = S.store;
-  $("#refresh").disabled = S.loading;
   const u = S.meta.auth?.user;
   $("#who").textContent = u ? u.name : "";
   $("#logout").hidden = !u;
   document.querySelectorAll(".summary [data-sum]").forEach((b) => b.setAttribute("aria-current", b.dataset.sum === S.tab));
   const tabName = { expense: "Разходи", revenue: "Приходи", stats: "Статистика", history: "История", settings: "Настройки" }[S.tab];
   $("#printTitle").textContent = `Отчет · ${readOnly() ? "Всички магазини" : storeName(S.store)} · ${p.label} · ${tabName}`;
-  $("#exportBtn").disabled = S.loading;
+  document.querySelectorAll("[data-periodact]").forEach((b) => (b.disabled = S.loading));
   $("#syncInfo").textContent = S.loading ? "Зареждане…" : S.loadedAt ? `Обновено ${S.loadedAt.toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}${S.meta.mock ? " · демо данни" : ""}` : "";
 }
 
@@ -88,9 +87,6 @@ function bindChrome() {
     if (b.dataset.sum === "float") openFloat(); else { S.tab = b.dataset.sum; render(); }
   };
   $("#floatResetBtn").onclick = openFloatReset;
-  $("#refresh").onclick = () => load(true);
-  $("#printBtn").onclick = () => window.print();
-  $("#exportBtn").onclick = exportExcel;
   $("#themeBtn").onclick = () => { setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); };
   $("#storePick").onchange = (e) => { S.store = e.target.value; localStorage.setItem("store", S.store); load(); };
   $("#logout").onclick = async () => { await api("/api/logout", {}).catch(() => {}); location.reload(); };
@@ -104,8 +100,8 @@ function bindChrome() {
 
 // ------------------------------------------------------------ Excel
 // Отчетът за показания период и магазин: Обобщение, Приходи, Разходи, Разни
-async function exportExcel() {
-  const p = period(), btn = $("#exportBtn");
+async function exportExcel(btn) {
+  const p = period();
   btn.disabled = true; btn.textContent = "Excel…";
   try {
     const r = await fetch(`api/export.xlsx?from=${p.from}&to=${p.to}&store=${S.store}`);
