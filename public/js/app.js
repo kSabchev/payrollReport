@@ -18,7 +18,7 @@ async function load(force) {
   S.loading = true; updateChrome();
   try {
     const r = await api(`/api/report?from=${p.from}&to=${p.to}&store=${S.store}${force ? "&force=1" : ""}`);
-    S.days = r.days; S.syncError = r.syncError; S.meta.mappedColumns = r.mappedColumns; S.meta.floats = r.floats; S.loadedAt = new Date();
+    S.days = r.days; S.plan = r.plan || {}; S.syncError = r.syncError; S.meta.mappedColumns = r.mappedColumns; S.meta.floats = r.floats; S.loadedAt = new Date();
     if (r.backup) S.meta.backup = r.backup;
     if (r.db) S.meta.db = r.db;
   } catch (e) { S.syncError = e.message; S.days = []; }

@@ -1,7 +1,7 @@
 // Данните на програмата: един JSON файл (data.json), зареден в паметта.
 // `data` е общ обект — модулите го променят и викат saveData().
 const fs = require("fs");
-const { MOCK, DATA_FILE } = require("./config");
+const { MOCK, DATA_FILE, DEMO_SEED } = require("./config");
 
 const DEFAULT_DATA = {
   dataVersion: 2,
@@ -41,7 +41,8 @@ const DEFAULT_DATA = {
 //   revenueManual: "YYYY-MM-DD" -> { колона: число }  (ръчни стойности и корекции)
 //   float:         нулирания на оборотните пари, по дата: [{ date, amount, at }]
 //   floatBalance:  "YYYY-MM-DD" -> оборотни − разходи в края на деня
-const emptyStore = () => ({ expenses: {}, revenueManual: {}, float: [], floatBalance: {} });
+//   plan:          "YYYY-MM" -> { колона: число }  (заложени разходи за месеца)
+const emptyStore = () => ({ expenses: {}, revenueManual: {}, float: [], floatBalance: {}, plan: {} });
 
 let migratedFrom = null; // версия на данните преди преобразуване (за копие при стартиране)
 
@@ -49,6 +50,10 @@ function loadData() {
   let d;
   try { d = JSON.parse(fs.readFileSync(DATA_FILE, "utf8")); }
   catch {
+    // Първо пускане на демото: началните данни от data-demo.json (той не се променя)
+    if (MOCK && DEMO_SEED) try { d = JSON.parse(fs.readFileSync(DEMO_SEED, "utf8")); } catch {}
+  }
+  if (!d) {
     d = structuredClone(DEFAULT_DATA);
     if (MOCK) d.groupMap = { 1: "phones", 3: "prima", 4: "service" };
   }

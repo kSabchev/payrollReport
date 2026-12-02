@@ -33,7 +33,7 @@ test("отчет за месец: всеки ден, приходи от дем�
   assert.equal(r.days.length, 31);
   assert.equal(r.syncError, null);
   assert.ok(sum(r.days, (d) => Object.values(d.revenue).reduce((a, b) => a + b, 0)) > 0);
-  const { expenses } = srv.readJson("data-demo.json").byStore.s1; // без store — първият магазин
+  const { expenses } = srv.readJson("data-demo.local.json").byStore.s1; // без store — първият магазин
   const day = Object.keys(expenses).find((d) => d.startsWith("2026-10"));
   assert.deepEqual(r.days.find((d) => d.date === day).expenses, expenses[day]);
 });

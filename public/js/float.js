@@ -27,7 +27,9 @@ function renderFloat() {
   cell.disabled = !(S.meta.isAdmin && f.current);
   cell.title = cell.disabled ? "" : "Смяна на оборотните пари за месеца";
   // Нулирането за месеца още не е направено (напр. прозорецът на 1-во число е затворен с „По-късно“)
-  resetBtn.hidden = !(S.meta.isAdmin && f.pendingReset);
+  // Само когато се гледа период с днешния ден: нулирането е за текущия месец
+  const p = period(), showsToday = p.from <= today() && today() <= p.to;
+  resetBtn.hidden = !(S.meta.isAdmin && f.pendingReset && showsToday);
   if (f.pendingReset) resetBtn.title = `Нулиране на оборотните пари от 1-во число (${monthLabel(f.pendingReset.date)})`;
 }
 

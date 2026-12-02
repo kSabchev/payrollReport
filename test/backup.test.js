@@ -60,7 +60,7 @@ test("часът за копие е минал: при стартиране се
 });
 
 test("втора папка: старите копия и копието за деня се записват и там", () => {
-  const nas = fs.readdirSync(path.join(srv.dir, "nas")).sort();
+  const nas = fs.readdirSync(path.join(srv.dir, "nas")).filter((f) => f !== "history").sort();
   assert.deepEqual(nas, backups());
   assert.equal(fs.readFileSync(path.join(srv.dir, "nas", slotFile(PASSED)), "utf8"), fs.readFileSync(path.join(srv.dir, "backups", slotFile(PASSED)), "utf8"));
 });
@@ -73,6 +73,17 @@ test("ръчно копие от Настройки", async () => {
   assert.ok(fs.readdirSync(path.join(srv.dir, "nas")).includes(r.json.backup.file));
   assert.equal(r.json.backup.copy.dir, path.join(srv.dir, "nas"));
   assert.equal(r.json.backup.copy.error, null);
+  // историята също е във втората папка, със същото съдържание; сесиите не са в копието
+  const hist = fs.readdirSync(path.join(srv.dir, "history"));
+  assert.ok(hist.length > 0);
+  // записът за самото копие се добавя след него — в NAS отива със следващото копие
+  for (const f of hist) {
+    const there = fs.readFileSync(path.join(srv.dir, "nas", "history", f), "utf8");
+    assert.ok(there.length > 0 && fs.readFileSync(path.join(srv.dir, "history", f), "utf8").startsWith(there));
+  }
+  const copy = JSON.parse(fs.readFileSync(path.join(srv.dir, "backups", r.json.backup.file), "utf8"));
+  assert.equal(copy.sessions, undefined);
+  assert.equal(copy.users.length, 1);
   const st = (await api("GET", "/api/state")).json.backup;
   assert.equal(st.file, r.json.backup.file);
   assert.equal(st.time, PASSED);

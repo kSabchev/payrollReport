@@ -2,7 +2,10 @@
 const { fmt, isDate, monthStart, num, dmy, showVal, same } = require("../util");
 const { data, saveData } = require("../data");
 const { audit } = require("../history");
-const { sd, storeParam, storeLabel, recomputeFloat, activeReset, floatsAll, balancesFor } = require("../stores");
+const { sd, storeParam, storeLabel, recomputeFloat, activeReset, floatsAll, balancesFor, isMonth, prevMonth } = require("../stores");
+
+const MONTH_NAMES = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври", "ноември", "декември"];
+const monthName = (month) => `${MONTH_NAMES[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
 
 module.exports = {
   "POST /api/expense": async (_, b, user) => {
@@ -53,6 +56,36 @@ module.exports = {
     saveData();
     audit(user, "float", storeLabel(st) + text, { store: st.id, op: b.action, amount });
     return { ok: true, floats: floatsAll() };
+  },
+
+  // Заложени разходи за месец: action "set" — една колона; "copy" — всички от предишния месец
+  "POST /api/plan": async (_, b, user) => {
+    const st = storeParam(b.store), { plan } = sd(st);
+    if (!isMonth(b.month)) throw new Error("Невалиден месец");
+    if (b.action === "copy") {
+      if (Object.keys(plan[b.month] || {}).length) throw new Error("За този месец вече има заложени разходи");
+      const from = plan[prevMonth(b.month)];
+      if (!from || !Object.keys(from).length) throw new Error("Няма заложени разходи за предишния месец");
+      plan[b.month] = Object.fromEntries(Object.entries(from).filter(([c]) => data.expenseColumns.some((x) => x.id === c)));
+      saveData();
+      audit(user, "plan", `${storeLabel(st)}Заложени разходи за ${monthName(b.month)}: копирани от ${monthName(prevMonth(b.month))}`,
+        { store: st.id, month: b.month, op: "copy", after: plan[b.month] });
+      return { ok: true, plan: plan[b.month] };
+    }
+    const col = data.expenseColumns.find((c) => c.id === b.col);
+    if (!col) throw new Error("Невалидна колона");
+    const v = num(b.value);
+    if (v !== null && v < 0) throw new Error("Заложените разходи не могат да са отрицателни");
+    const month = (plan[b.month] ||= {});
+    const before = month[b.col] ?? null;
+    if (v === null || v === 0) delete month[b.col]; else month[b.col] = v;
+    if (!Object.keys(month).length) delete plan[b.month];
+    saveData();
+    const after = plan[b.month]?.[b.col] ?? null;
+    if (!same(before, after))
+      audit(user, "plan", `${storeLabel(st)}Заложени разходи за ${monthName(b.month)} · ${col.name}: ${showVal(before)} → ${showVal(after)}`,
+        { store: st.id, month: b.month, col: b.col, before, after });
+    return { ok: true, plan: plan[b.month] || {} };
   },
 
   "POST /api/revenue": async (_, b, user) => {
