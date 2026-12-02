@@ -54,7 +54,7 @@ test("часът за копие е минал: при стартиране се
   assert.ok(files.includes(`data-${daysAgo(400)}.json`));
   // копието е съдържанието на data.json отпреди стартирането, без продажбите
   const copy = JSON.parse(fs.readFileSync(path.join(srv.dir, "backups", slotFile(PASSED)), "utf8"));
-  const { cache, ...demo } = JSON.parse(fs.readFileSync(path.join(ROOT, "data-demo.json"), "utf8"));
+  const { cache, sessions, ...demo } = JSON.parse(fs.readFileSync(path.join(ROOT, "data-demo.json"), "utf8"));
   assert.equal(copy.cache, undefined);
   assert.deepEqual(copy, demo);
 });
