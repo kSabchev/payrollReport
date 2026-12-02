@@ -5,6 +5,7 @@ const path = require("path");
 const { AUTH, PUBLIC_DIR } = require("./config");
 const { userOf } = require("./auth");
 const { publicRoutes, privateRoutes } = require("./routes/auth");
+const live = require("./live");
 
 const routes = {
   ...require("./routes/report"),
@@ -80,9 +81,18 @@ function createServer() {
         if (req.method === "POST" && !String(req.headers["content-type"] || "").startsWith("application/json"))
           return send(res, 415, { error: "Очаква се JSON" });
         const body = req.method === "POST" ? await readBody(req) : null;
-        const result = await h(url.searchParams, body, user, req, res);
+        const { result, changes } = await live.collectChanges(() => h(url.searchParams, body, user, req, res));
+        if (result?.stream) return; // /api/events: връзката остава отворена
         if (result?.file) return sendFile(res, result.file);
         send(res, 200, result);
+        // Промяна на данните: известие до другите отворени браузъри
+        if (changes.length && !publicRoutes[key]) {
+          live.broadcast({
+            type: "change", client: String(req.headers["x-client"] || "").slice(0, 64) || null, by: user?.name || null,
+            texts: changes.slice(0, 5).map((c) => c.text), count: changes.length,
+            stores: [...new Set(changes.map((c) => c.store).filter(Boolean))],
+          }, (r) => !AUTH || !!userOf(r));
+        }
       } catch (e) {
         send(res, 400, { error: e.message });
       }

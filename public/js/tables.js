@@ -10,6 +10,7 @@ function render() {
 
   // запазване на фокуса между прерисуванията
   const focusKey = document.activeElement?.dataset?.key;
+  const wrap = $(".tablewrap"), scroll = wrap ? [wrap.scrollTop, wrap.scrollLeft] : null;
 
   // При прекъсната връзка червената лента горе вече казва това
   const notice = (S.syncError && !dbDown() ? `<div class="notice">${esc(S.syncError)} Показват се запазените данни.</div>` : "") +
@@ -25,6 +26,8 @@ function render() {
   const planTr = $("tr.planrow");
   if (planTr) planTr.closest("table").style.setProperty("--planh", planTr.offsetHeight + "px");
 
+  const wrap2 = $(".tablewrap");
+  if (scroll && wrap2) [wrap2.scrollTop, wrap2.scrollLeft] = scroll;
   if (focusKey) { const el = document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`); if (el) { el.focus(); el.select?.(); } }
 }
 
