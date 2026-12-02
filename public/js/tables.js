@@ -2,6 +2,7 @@
 
 // ------------------------------------------------------------ Рендиране
 function render() {
+  if (PRINTABLE.includes(S.tab)) S.lastTab = S.tab; // „Печат“ от Настройки печата последния от тях
   updateChrome();
   renderAlerts();
   $("#sumRev").textContent = m(sum(S.days, revTotal));

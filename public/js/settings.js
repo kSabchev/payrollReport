@@ -22,6 +22,51 @@ function accessHelp() {
   return `<h3>Акаунти</h3>${access}<h3>Резервни копия</h3>${backup || `<p class="help">В демо режим не се правят копия.</p>`}`;
 }
 
+// ------------------------------------------------------------ Показаният период: Excel, печат, обновяване
+const PRINTABLE = ["expense", "revenue", "stats"];
+const TAB_NAMES = { expense: "Разходи", revenue: "Приходи", stats: "Статистика" };
+
+function periodActions() {
+  const p = period(), store = readOnly() ? "Всички магазини" : storeName(S.store), last = S.lastTab || "expense";
+  return `<h3>Показаният период</h3>
+    <p class="help">За <strong>${esc(store)} · ${esc(p.label)}</strong> — периода и магазина, избрани горе.
+      „Печат“ отпечатва раздел ${esc(TAB_NAMES[last])} (последния отворен от Разходи, Приходи и Статистика);
+      в прозореца за печат изберете „Запиши като PDF“ за PDF.</p>
+    <div class="actions" style="justify-content:flex-start;margin-top:0">
+      <button class="ghost" data-periodact="excel" title="Отчетът за показания период в Excel">Excel</button>
+      <button class="ghost" data-periodact="print" title="Печат или запис като PDF">Печат · ${esc(TAB_NAMES[last])}</button>
+      <button class="ghost" data-periodact="refresh" title="Изтегля наново продажбите за показания период">Обнови от Microinvest</button>
+      <span id="periodMsg" class="muted"></span></div>`;
+}
+
+// Печат на последния раздел с данни; после връщане в Настройки
+async function printLast() {
+  const back = S.tab;
+  S.tab = S.lastTab || "expense";
+  render();
+  if (S.tab === "stats") {
+    // графиките се зареждат отделно — изчакване до 10 секунди
+    for (let i = 0; i < 100 && (!$("#stats") || $("#stats.loading") || /^Зареждане/.test($("#stats").textContent.trim())); i++) await new Promise((r) => setTimeout(r, 100));
+  }
+  await new Promise((r) => setTimeout(r, 50));
+  window.print();
+  S.tab = back;
+  render();
+}
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-periodact]");
+  if (!b) return;
+  const act = b.dataset.periodact;
+  if (act === "excel") exportExcel(b);
+  else if (act === "print") printLast();
+  else if (act === "refresh") {
+    await load(true);
+    const msg = $("#periodMsg");
+    if (msg) msg.textContent = S.syncError ? S.syncError : `Обновено ${new Date().toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}`;
+  }
+});
+
 function settingsView() {
   const s = S.meta.settings, cols = revCols();
   const opts = (sel, withInherit) => (withInherit ? `<option value="">— автоматично —</option>` : "") +
@@ -29,6 +74,8 @@ function settingsView() {
   const groups = S.meta.groups || [];
   const level = (g) => Math.max(0, Math.floor(String(g.code || "").length / 3) - 1);
   return `<div class="settings">
+    ${periodActions()}
+
     <h3>Връзка с базата на Microinvest Склад Про</h3>
     ${connHelp(S.meta.connection)}
     <div class="actions" style="justify-content:flex-start;margin-top:0"><button class="ghost" id="saveConn">Провери връзката</button><span id="connMsg" class="muted"></span></div>
