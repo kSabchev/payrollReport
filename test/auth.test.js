@@ -45,9 +45,9 @@ test("вход, акаунти, заключване и изход", async (t) =
   });
 
   await t.test("паролите не се пазят като текст", async () => {
-    const text = JSON.stringify(srv.readJson("data-demo.json"));
+    const text = JSON.stringify(srv.readJson("data-demo.local.json"));
     assert.ok(!text.includes("secret123") && !text.includes("maria1234"));
-    const users = srv.readJson("data-demo.json").users;
+    const users = srv.readJson("data-demo.local.json").users;
     assert.deepEqual(users.map((u) => u.username), ["ivan", "maria"]);
     assert.ok(users.every((u) => /^[0-9a-f]{128}$/.test(u.hash) && u.salt));
   });

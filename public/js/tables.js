@@ -21,6 +21,9 @@ function render() {
   else if (S.tab === "stats") { html = statsFrame(); setTimeout(loadStats); }
   else html = settingsView();
   $("#view").innerHTML = (S.tab === "revenue" || S.tab === "expense" ? notice : "") + html;
+  // Редът „Заложени“ е закрепен над реда с имената — той се закрепя под него
+  const planTr = $("tr.planrow");
+  if (planTr) planTr.closest("table").style.setProperty("--planh", planTr.offsetHeight + "px");
 
   if (focusKey) { const el = document.querySelector(`[data-key="${CSS.escape(focusKey)}"]`); if (el) { el.focus(); el.select?.(); } }
 }
@@ -107,9 +110,71 @@ function expenseTable() {
   const foot = cols.map((c) => `<td>${m(sum(S.days, (d) => expVal(d, c)))}</td>`).join("");
   const endBal = lastBalance(S.days);
   return `<div class="tablewrap"><table class="grid">
-    <thead><tr><th>${byGroupRows() ? "Месец" : "Дата"}</th><th class="total">Общо</th><th title="Оборотни пари минус разходите от началото на месеца">Остатък</th>${cols.map((c) => colHead("expense", c)).join("")}${addHead("expense")}</tr></thead>
+    <thead>${planRow(cols)}<tr><th>${byGroupRows() ? "Месец" : "Дата"}</th><th class="total">Общо</th><th title="Оборотни пари минус разходите от началото на месеца">Остатък</th>${cols.map((c) => colHead("expense", c)).join("")}${addHead("expense")}</tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr><th>Общо</th><td>${m(sum(S.days, expTotal))}</td><td class="${balClass(S.days)}">${endBal == null ? "" : m(endBal)}</td>${foot}<td></td></tr></tfoot></table></div>`;
+}
+
+// ------------------------------------------------------------ Заложени разходи за месеца
+// Ред над имената на колоните (закрепен горе), само в изглед „Месец“. Фонът на клетката показва
+// каква част от заложеното е изразходвана: синьо — в рамките на темпото, жълто — изразходваната
+// част изпреварва изминалата част от месеца, червено — над заложеното. Над „Общо“: сборът,
+// червено, ако е повече от оборотните пари; над „Остатък“: оборотните пари минус заложеното.
+const planMonth = () => (S.mode === "month" ? period().from.slice(0, 7) : null);
+
+// Изминалата част от месеца: 1 за минал месец, 0 за бъдещ, ден/дни в месеца за текущия
+function monthElapsed(month) {
+  const t = today(), cur = t.slice(0, 7);
+  if (month < cur) return 1;
+  if (month > cur) return 0;
+  const [y, mo] = month.split("-").map(Number);
+  return Number(t.slice(8)) / new Date(y, mo, 0).getDate();
+}
+
+// Оборотните пари за месеца: нулирането в месеца или (ако още не е нулиран) сумата по подразбиране
+function floatForMonth(month) {
+  const fl = readOnly() ? Object.values(S.meta.floats || {}) : [curFloat()].filter(Boolean);
+  let reset = true;
+  const amount = fl.reduce((s, f) => {
+    const r = f.resets.findLast((x) => x.date.startsWith(month));
+    if (!r) reset = false;
+    return s + (r ? r.amount : f.default || 0);
+  }, 0);
+  return { amount, reset };
+}
+
+function planRow(cols) {
+  const month = planMonth();
+  if (!month) return "";
+  const p = S.plan?.[month] || { cols: {}, prev: false };
+  const planned = (c) => p.cols[c.id] || 0;
+  const spent = (c) => sum(S.days, (d) => expVal(d, c));
+  const total = cols.reduce((s, c) => s + planned(c), 0);
+  const fl = floatForMonth(month), elapsed = monthElapsed(month);
+  const floatNote = fl.reset ? "" : " (по подразбиране — месецът още не е нулиран)";
+  const over = total > fl.amount;
+  const totalTitle = `Заложени ${m(total)} от оборотни ${m(fl.amount)}${floatNote}` + (over ? `. Заложените надвишават оборотните с ${m(total - fl.amount)}.` : "");
+  const left = fl.amount - total;
+  const copy = !readOnly() && !total && p.prev ? ` <button class="minibtn inline" data-plancopy="${month}" title="Копирай заложените разходи от предишния месец">от предишния месец</button>` : "";
+  const pctOf = (x) => Math.round(x * 100);
+  const cells = cols.map((c) => {
+    const v = planned(c), s = spent(c), used = v > 0 ? s / v : 0;
+    // жълто: темпото изпреварва месеца (без колоните, изразходвани точно докрай, напр. еднократно плащане)
+    const state = v <= 0 ? "" : s > v + 0.005 ? "plan-over" : used < 0.999 && used > elapsed ? "plan-pace" : "";
+    let title = `${c.name}: няма заложени${s ? ` (изразходвани ${m(s)})` : ""}`;
+    if (v > 0) {
+      title = `${c.name}: изразходвани ${m(s)} от ${m(v)} (${pctOf(used)}%)` + (s > v ? `, над заложеното с ${m(s - v)}` : `, остават ${m(v - s)}`);
+      if (state === "plan-pace") title += `. Изразходвани ${pctOf(used)}% при изминали ${pctOf(elapsed)}% от месеца.`;
+    }
+    const style = v > 0 ? ` style="--p:${(Math.min(1, used) * 100).toFixed(1)}%"` : "";
+    if (readOnly()) return `<td class="plan ${state}"${style} title="${esc(title)}"><span class="v">${mOrBlank(v)}</span></td>`;
+    return `<td class="plan ${state}"${style} title="${esc(title)}"><input data-key="plan|${month}|${c.id}" data-plan="${month}|${c.id}" inputmode="decimal"
+      value="${v ? m(v) : ""}" placeholder="—" aria-label="Заложени ${esc(c.name)}"></td>`;
+  }).join("");
+  return `<tr class="planrow"><th title="Заложени разходи за месеца">Заложени${copy}</th>
+    <td class="total ${over ? "plan-over" : ""}" title="${esc(totalTitle)}"><span class="v">${total ? m(total) : ""}</span></td>
+    <td class="${total && left < 0 ? "bal-neg" : "muted"}" title="Оборотни ${m(fl.amount)} минус заложените${floatNote}"><span class="v">${total ? m(left) : ""}</span></td>
+    ${cells}<td></td></tr>`;
 }
 
 // Остатък в края на последния ден с изчислена стойност
@@ -136,6 +201,7 @@ function balCell(days) {
 // ------------------------------------------------------------ Редакция в таблицата
 document.addEventListener("change", async (e) => {
   const t = e.target;
+  if (t.dataset.plan) return savePlan(t);
   if (!t.dataset.exp && !t.dataset.rev) return;
   const [date, col] = (t.dataset.exp || t.dataset.rev).split("|");
   const n = toNum(t.value);
@@ -176,4 +242,25 @@ document.addEventListener("click", (e) => {
   else if (d.explist) openList(...d.explist.split("|"));
   else if (d.addcol) openAddColumn(d.addcol);
   else if (d.colmenu) openColumn(...d.colmenu.split("|"));
+  else if (d.plancopy) copyPlan(d.plancopy);
 });
+
+async function savePlan(t) {
+  const [month, col] = t.dataset.plan.split("|");
+  const n = toNum(t.value);
+  if (Number.isNaN(n) || n < 0) { t.setCustomValidity("Въведете сума"); t.reportValidity(); return; }
+  t.setCustomValidity("");
+  try {
+    const r = await api("/api/plan", { store: S.store, month, col, value: n });
+    (S.plan[month] ||= { cols: {}, prev: false }).cols = r.plan;
+    render();
+  } catch (err) { alert(err.message); }
+}
+
+async function copyPlan(month) {
+  try {
+    const r = await api("/api/plan", { store: S.store, month, action: "copy" });
+    (S.plan[month] ||= { cols: {}, prev: true }).cols = r.plan;
+    render();
+  } catch (err) { alert(err.message); }
+}

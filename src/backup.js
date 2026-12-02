@@ -2,7 +2,9 @@
 // Всеки ден в 21:05 (BACKUP_TIME в .env) данните се записват в backups/data-ГГГГ-ММ-ДД.json.
 // Проверява се всяка минута. Ако програмата не е работила в 21:05, копието за пропуснатия ден се
 // прави веднага при стартиране. Копията не се трият — пазят се завинаги.
-// В копието няма продажбите (cache): те винаги могат да се изтеглят наново от Microinvest.
+// В копието няма продажбите (cache): те винаги могат да се изтеглят наново от Microinvest,
+// нито сесиите за вход (след възстановяване всички влизат отново).
+// Във втората папка отиват и файловете на историята (history\), за да оцелеят при повреден диск.
 // BACKUP_COPY_DIR: всяко копие се записва и във втора папка (друг диск или NAS). Ако тя не е
 // достъпна, опитът се повтаря всяка минута, а липсващите там копия се допълват.
 // BACKUP_COPY_USER/BACKUP_COPY_PASSWORD: за мрежова папка програмата се свързва с „net use“ с този
@@ -12,7 +14,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { MOCK, DATA_FILE, BACKUP_DIR, BACKUP_COPY_DIR, BACKUP_COPY_USER, BACKUP_COPY_PASSWORD, BACKUP_TIME } = require("./config");
+const { MOCK, DATA_FILE, HISTORY_DIR, BACKUP_DIR, BACKUP_COPY_DIR, BACKUP_COPY_USER, BACKUP_COPY_PASSWORD, BACKUP_TIME } = require("./config");
 const { pad, fmt } = require("./util");
 const { logHistory } = require("./history");
 
@@ -80,12 +82,13 @@ function writeFile(dir, name, content) {
   fs.utimesSync(file, now, now);
 }
 
-// Данните без продажбите. Ако data.json не може да се прочете като JSON, се копира както е.
+// Данните без продажбите и сесиите. Ако data.json не може да се прочете като JSON, се копира както е.
 function backupContent() {
   const raw = fs.readFileSync(DATA_FILE, "utf8");
   try {
     const d = JSON.parse(raw);
     delete d.cache;
+    delete d.sessions;
     return JSON.stringify(d, null, 1);
   } catch { return raw; }
 }
@@ -96,9 +99,22 @@ function writeBackup(name) {
   lastBackup = { ...lastBackup, at: new Date().toISOString(), file: name, error: null };
   if (COPY_DIR) {
     connectShare();
-    try { writeFile(COPY_DIR, name, content); copyOk(); } catch (e) { copyFailed(e); }
+    try { writeFile(COPY_DIR, name, content); copyHistory(); copyOk(); } catch (e) { copyFailed(e); }
   }
   return name;
+}
+
+// Историята (по файл на месец, само се добавя към нея) във втората папка: файловете, които липсват
+// там или са с различен размер
+function copyHistory() {
+  if (!fs.existsSync(HISTORY_DIR)) return;
+  const dest = path.join(COPY_DIR, "history");
+  for (const f of fs.readdirSync(HISTORY_DIR).filter((x) => x.endsWith(".jsonl"))) {
+    const src = path.join(HISTORY_DIR, f), to = path.join(dest, f);
+    let same = false;
+    try { same = fs.statSync(to).size === fs.statSync(src).size; } catch {}
+    if (!same) writeFile(dest, f, fs.readFileSync(src));
+  }
 }
 
 function backup(reason) {
@@ -160,6 +176,7 @@ function syncCopies() {
     for (const f of fs.readdirSync(BACKUP_DIR).filter(isBackup)) {
       if (!there.has(f)) writeFile(COPY_DIR, f, fs.readFileSync(path.join(BACKUP_DIR, f)));
     }
+    copyHistory();
     copyOk();
   } catch (e) { copyFailed(e); }
 }

@@ -1,4 +1,5 @@
 // Настройки от средата и от .env (вижте .env.example)
+const fs = require("fs");
 const path = require("path");
 
 const ROOT = path.join(__dirname, "..");
@@ -15,7 +16,9 @@ module.exports = {
   PORT: Number(process.env.PORT || 3000),
   HOST: process.env.HOST || undefined, // 127.0.0.1 = само от този компютър (напр. зад tailscale serve)
   DATA_DIR,
-  DATA_FILE: path.join(DATA_DIR, MOCK ? "data-demo.json" : "data.json"),
+  // Демото пише в отделно копие (не е в git); data-demo.json са само началните данни
+  DATA_FILE: path.join(DATA_DIR, MOCK ? "data-demo.local.json" : "data.json"),
+  DEMO_SEED: [path.join(DATA_DIR, "data-demo.json"), path.join(ROOT, "data-demo.json")].find((f) => fs.existsSync(f)) || null,
   HISTORY_DIR: path.join(DATA_DIR, MOCK ? "history-demo" : "history"),
   BACKUP_DIR: path.join(DATA_DIR, "backups"),
   // Втора папка за копията на друг диск или NAS (BACKUP_COPY_DIR в .env), напр. \\NAS\backup\payroll

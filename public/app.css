@@ -105,6 +105,20 @@ table.grid td.heat-rev { background: color-mix(in srgb, var(--rev) var(--t), tra
 table.grid td.heat-exp { background: color-mix(in srgb, var(--exp) var(--t), transparent); }
 table.grid tfoot td, table.grid tfoot th { border-top: 2px solid color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--total); }
 td.bal-low { color: var(--warn); font-weight: 600; }
+/* Заложени: закрепен горе, редът с имената е под него (--planh); фонът показва изразходваната част */
+thead tr.planrow th, thead tr.planrow td { position: sticky; top: 0; z-index: 2; font-size: 13px; background: var(--surface);
+  border-bottom: 1px dashed var(--line); }
+thead tr.planrow th { left: 0; z-index: 4; color: var(--muted); font-weight: 600; text-align: left; padding: 6px 10px; }
+thead tr.planrow + tr th { top: var(--planh, 0px); }
+thead tr.planrow td { color: var(--muted); }
+thead tr.planrow td.bal-neg { color: var(--exp); font-weight: 600; }
+thead tr.planrow td.plan { background: linear-gradient(to right, color-mix(in srgb, var(--accent) 16%, transparent) var(--p, 0%), var(--surface) var(--p, 0%)); }
+thead tr.planrow td.plan-pace { color: var(--warn); font-weight: 600;
+  background: linear-gradient(to right, color-mix(in srgb, var(--warn) 22%, var(--surface)) var(--p, 0%), var(--surface) var(--p, 0%)); }
+thead tr.planrow td.plan-over { color: var(--exp); font-weight: 600; background: color-mix(in srgb, var(--exp) 14%, var(--surface)); }
+thead tr.planrow td.plan input { color: inherit; font-weight: inherit; }
+thead tr.planrow td.plan input::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.minibtn.inline { position: static; margin-left: 6px; padding: 1px 6px; font-weight: 400; }
 td.bal-neg { color: var(--exp); font-weight: 600; }
 td .v { padding: 7px 10px; display: block; }
 td input { width: 100%; min-width: 90px; border: 0; background: transparent; text-align: right; padding: 7px 10px; }

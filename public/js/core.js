@@ -18,7 +18,10 @@ const toNum = (v) => { const s = String(v ?? "").trim().replace(/\s/g, "").repla
 // Относителен адрес, за да работи и под подпът (напр. https://сървър/payroll/).
 async function api(path, body) {
   const r = await fetch(path.replace(/^\//, ""), body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
-  const j = await r.json().catch(() => ({ error: "Невалиден отговор от сървъра" }));
+  // 404 без JSON: страницата е по-нова от работещия сървър (обновено, но не рестартирано)
+  const j = await r.json().catch(() => ({ error: r.status === 404
+    ? "Сървърът не познава тази заявка. Вероятно програмата е обновена, но не е рестартирана — рестартирайте я (nssm restart PayrollReport) и презаредете страницата."
+    : `Невалиден отговор от сървъра (${r.status})` }));
   if (r.status === 401 && j.login) showAuth(false); // сесията е изтекла
   if (!r.ok) throw new Error(j.error || "Грешка");
   return j;

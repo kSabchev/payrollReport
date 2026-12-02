@@ -10,3 +10,6 @@ history-demo/
 # Excel файлове за импорт и временните файлове на Excel
 /*.xlsx
 ~$*
+# Данните на демото (началните са в data-demo.json)
+data-demo.local.json
+*.tmp

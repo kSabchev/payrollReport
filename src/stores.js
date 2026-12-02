@@ -27,7 +27,8 @@ const objectIdsOf = (sel) => {
 const storeLabel = (st) => (data.stores.length > 1 ? `${st.name} · ` : "");
 
 function storesView() {
-  return data.stores.map((st) => ({ ...st, hasData: Object.keys(sd(st).expenses).length > 0 || Object.keys(sd(st).revenueManual).length > 0 }));
+  return data.stores.map((st) => ({ ...st, hasData: Object.keys(sd(st).expenses).length > 0 || Object.keys(sd(st).revenueManual).length > 0
+    || Object.keys(sd(st).plan).length > 0 }));
 }
 
 // ---------------------------------------------------------------- Оборотни пари
@@ -153,7 +154,29 @@ function buildReport(from, to, sel) {
   });
 }
 
+// ---------------------------------------------------------------- План (заложени разходи)
+const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+const prevMonth = (month) => { const [y, m] = month.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
+
+// Планът за месеците от периода: { "YYYY-MM": { колона: сума } }; при „Всички“ — сборът на магазините.
+// prev: има ли план за предишния месец (за „Копирай от предишния месец“)
+function planFor(sel, from, to) {
+  const stores = sel === "all" ? data.stores : [sel];
+  const months = [...new Set(daysBetween(from, to).map((d) => d.slice(0, 7)))];
+  const out = {};
+  for (const month of months) {
+    const cols = {};
+    for (const st of stores) {
+      for (const [c, v] of Object.entries(sd(st).plan[month] || {})) cols[c] = round2((cols[c] || 0) + v);
+    }
+    const prev = stores.some((st) => Object.keys(sd(st).plan[prevMonth(month)] || {}).length > 0);
+    out[month] = { cols, prev };
+  }
+  return out;
+}
+
 module.exports = {
+  isMonth, prevMonth, planFor,
   sd, storeParam, objectIdsOf, storeLabel, storesView,
   ensureFloat, recomputeFloat, refreshFloat, activeReset, floatsAll, balancesFor, buildReport,
 };
