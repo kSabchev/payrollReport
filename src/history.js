@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { HISTORY_DIR } = require("./config");
+const { noteChange } = require("./live");
 const { fmt, daysBetween } = require("./util");
 
 function logHistory(entry) {
@@ -14,7 +15,10 @@ function logHistory(entry) {
 }
 
 const who = (user) => (user ? { user: user.login, name: user.name } : {});
-const audit = (user, action, text, extra = {}) => logHistory({ kind: "change", ...who(user), action, text, ...extra });
+const audit = (user, action, text, extra = {}) => {
+  logHistory({ kind: "change", ...who(user), action, text, ...extra });
+  noteChange(action, text, extra); // за обновяването на живо в другите браузъри
+};
 
 // Записи за периода, най-новите първи; kind: "change" | "sync" | null (всички)
 function readHistory(from, to, kind, limit = 2000) {

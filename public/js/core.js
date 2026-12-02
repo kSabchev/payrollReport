@@ -15,9 +15,13 @@ const WD = ["нд", "пн", "вт", "ср", "чт", "пт", "сб"];
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const toNum = (v) => { const s = String(v ?? "").trim().replace(/\s/g, "").replace(",", "."); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : NaN; };
 
+// Този раздел на браузъра: по него сървърът знае коя промяна е наша (обновяване на живо)
+const CLIENT_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
 // Относителен адрес, за да работи и под подпът (напр. https://сървър/payroll/).
 async function api(path, body) {
-  const r = await fetch(path.replace(/^\//, ""), body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const r = await fetch(path.replace(/^\//, ""), body
+    ? { method: "POST", headers: { "Content-Type": "application/json", "X-Client": CLIENT_ID }, body: JSON.stringify(body) } : {});
   // 404 без JSON: страницата е по-нова от работещия сървър (обновено, но не рестартирано)
   const j = await r.json().catch(() => ({ error: r.status === 404
     ? "Сървърът не познава тази заявка. Вероятно програмата е обновена, но не е рестартирана — рестартирайте я (nssm restart PayrollReport) и презаредете страницата."

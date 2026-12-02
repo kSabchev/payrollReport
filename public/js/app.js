@@ -11,13 +11,15 @@ async function init() {
   catch (e) { $("#view").innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
   bindChrome();
   load();
+  startLive();
 }
 
-async function load(force) {
+// cached: обновяване след чужда промяна — без ново четене на последните дни от Microinvest
+async function load(force, cached) {
   const p = period();
   S.loading = true; updateChrome();
   try {
-    const r = await api(`/api/report?from=${p.from}&to=${p.to}&store=${S.store}${force ? "&force=1" : ""}`);
+    const r = await api(`/api/report?from=${p.from}&to=${p.to}&store=${S.store}${force ? "&force=1" : ""}${cached ? "&cached=1" : ""}`);
     S.days = r.days; S.plan = r.plan || {}; S.syncError = r.syncError; S.meta.mappedColumns = r.mappedColumns; S.meta.floats = r.floats; S.loadedAt = new Date();
     if (r.backup) S.meta.backup = r.backup;
     if (r.db) S.meta.db = r.db;

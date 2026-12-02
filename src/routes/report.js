@@ -10,6 +10,7 @@ const { computeStats } = require("../stats");
 const { exportReport } = require("../export");
 
 const checkPeriod = (from, to) => { if (!isDate(from) || !isDate(to) || from > to) throw new Error("Невалиден период"); };
+const live = require("../live");
 const { storeParam, objectIdsOf, storesView, refreshFloat, floatsAll, buildReport, planFor } = require("../stores");
 
 module.exports = {
@@ -25,11 +26,19 @@ module.exports = {
       backup: backupStatus(), db: dbStatus(), floats: floatsAll() };
   },
 
+  // Обновяване на живо: отворена връзка, по която идват промените на другите потребители
+  "GET /api/events": async (_, __, ___, req, res) => {
+    live.subscribe(req, res);
+    return { stream: true };
+  },
+
   "GET /api/report": async (q, _, user) => {
     const from = q.get("from"), to = q.get("to"), sel = storeParam(q.get("store"), true);
     if (!isDate(from) || !isDate(to) || from > to) throw new Error("Невалиден период");
     let syncError = null;
-    try { await syncRange(from, to, q.get("force") === "1", user); } catch (e) { syncError = e.message; }
+    // cached=1: обновяване след промяна от друг потребител — само липсващите дни, без последните 3
+    const cachedOnly = q.get("cached") === "1";
+    try { await syncRange(from, to, q.get("force") === "1", user, { cachedOnly }); } catch (e) { syncError = e.message; }
     refreshFloat();
     return { days: buildReport(from, to, sel), plan: planFor(sel, from, to), syncError, mappedColumns: mappedColumns(), floats: floatsAll(), backup: backupStatus(), db: dbStatus() };
   },

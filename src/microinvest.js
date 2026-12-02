@@ -235,11 +235,12 @@ function mappedColumns() {
 }
 
 // Зарежда от базата дните, които липсват в кеша или са скорошни
-async function syncRange(from, to, force, user) {
+// cachedOnly: без презареждане на последните дни — само дните, които още ги няма
+async function syncRange(from, to, force, user, { cachedOnly = false } = {}) {
   const today = fmt(new Date());
   const recent = new Date(); recent.setDate(recent.getDate() - RECENT_DAYS);
   const recentFrom = fmt(recent);
-  const need = daysBetween(from, to).filter((d) => d <= today && (force || !data.cache[d] || d >= recentFrom));
+  const need = daysBetween(from, to).filter((d) => d <= today && (force || !data.cache[d] || (!cachedOnly && d >= recentFrom)));
   if (!need.length) return;
 
   await loadCatalog(force, user);
