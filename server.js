@@ -3,6 +3,7 @@
 // Връзката с базата се настройва в .env (вижте .env.example).
 //
 // Кодът е в src/:
+//   log.js          час в логовете
 //   config.js       настройки от .env          data.js      data.json (зареждане, преобразуване, запис)
 //   util.js         дати, числа, текст         history.js   история на промените и четенията
 //   backup.js       резервни копия             auth.js      акаунти и сесии
@@ -11,6 +12,10 @@
 //   stats.js        статистика                 export.js    отчет в Excel (xlsx.js — файлът)
 //   routes/*.js     API                        http.js      HTTP сървър и статични файлове
 // Страницата е в public/.
+
+require("./src/log"); // дата и час пред всеки ред в логовете
+// Неочаквана грешка: в err.log с часа, после изход (NSSM пуска услугата отново)
+process.on("uncaughtException", (e) => { console.error("Неочаквана грешка:", e); process.exit(1); });
 
 const { MOCK, PORT, HOST, DATA_FILE, AUTH } = require("./src/config");
 const { data, saveData, migratedFrom } = require("./src/data");
