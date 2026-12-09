@@ -6,61 +6,30 @@
 // нито сесиите за вход (след възстановяване всички влизат отново).
 // Във втората папка отиват и файловете на историята (history\), за да оцелеят при повреден диск.
 // BACKUP_COPY_DIR: всяко копие се записва и във втора папка (друг диск или NAS). Ако тя не е
-// достъпна, опитът се повтаря всяка минута, а липсващите там копия се допълват.
+// достъпна, опитът се повтаря на 10 минути, а липсващите там копия се допълват. Копирането там
+// е в отделен процес (backup-copy.js), за да не спира сървъра, когато NAS не отговаря.
 // BACKUP_COPY_USER/BACKUP_COPY_PASSWORD: за мрежова папка програмата се свързва с „net use“ с този
 // потребител. Нужно е, защото услугата работи като SYSTEM и не вижда паролите, запазени в Explorer.
 // backup("причина") прави допълнително копие с час, напр. ръчно или преди промяна на структурата.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { fork } = require("child_process");
 const { MOCK, DATA_FILE, HISTORY_DIR, BACKUP_DIR, BACKUP_COPY_DIR, BACKUP_COPY_USER, BACKUP_COPY_PASSWORD, BACKUP_TIME } = require("./config");
 const { pad, fmt } = require("./util");
 const { logHistory } = require("./history");
+const { isBackup, writeFile } = require("./backup-copy");
 
 const BACKUP_LATE_MINUTES = 10; // ако копието за деня липсва толкова след часа, е проблем
 const COPY_DIR = BACKUP_COPY_DIR && path.resolve(BACKUP_COPY_DIR) !== path.resolve(BACKUP_DIR) ? BACKUP_COPY_DIR : null;
-const isBackup = (f) => /^data-\d{4}-\d{2}-\d{2}.*\.json$/.test(f);
 let lastBackup = { at: null, file: null, error: null };
 let copy = { error: null, at: null };
 
 // ------------------------------------------------------------ Мрежова папка (NAS)
 const SHARE = COPY_DIR && /^\\\\[^\\]+\\[^\\]+/.exec(COPY_DIR)?.[0]; // \\сървър\папка
 const runAs = () => { try { return os.userInfo().username; } catch { return ""; } };
-let share = { tried: false, error: null };
-
-// Грешките на „net use“ по номер (текстът му е на езика на Windows и често с грешна кодировка)
-const NET_ERRORS = {
-  53: "мрежовият път не е намерен — проверете името на компютъра (NAS)",
-  67: "споделената папка не е намерена — проверете пътя",
-  86: "грешна парола за NAS",
-  1326: "грешно име или парола за NAS",
-  1327: "потребителят на NAS има ограничение за вход",
-  1330: "паролата за NAS е изтекла",
-  1331: "потребителят на NAS е изключен",
-  1909: "потребителят на NAS е заключен след много грешни опити",
-  1219: null, // вече има връзка с тази папка — не е грешка
-};
-
-// Свързва се с мрежовата папка с потребителя от .env. Само веднъж (и при ръчно копие): при грешна
-// парола опит на всяка минута би заключил потребителя на NAS.
-function connectShare(force = false) {
-  if (!SHARE || !BACKUP_COPY_USER || process.platform !== "win32") return;
-  if (share.tried && !force) return;
-  share.tried = true;
-  try {
-    execFileSync("net", ["use", SHARE, BACKUP_COPY_PASSWORD, `/user:${BACKUP_COPY_USER}`, "/persistent:no"],
-      { windowsHide: true, timeout: 20000, stdio: ["ignore", "pipe", "pipe"] });
-    share.error = null;
-  } catch (e) {
-    // Без e.message: в него е командата заедно с паролата
-    const out = `${e.stdout || ""} ${e.stderr || ""}`;
-    const code = Number(/\b(\d{2,4})\b/.exec(out)?.[1]);
-    if (code in NET_ERRORS && NET_ERRORS[code] === null) { share.error = null; return; }
-    share.error = NET_ERRORS[code] || (e.code === "ETIMEDOUT" ? "NAS не отговаря" : `net use завърши с грешка${code ? ` ${code}` : ""}`);
-    console.error("Връзка с мрежовата папка:", share.error);
-  }
-}
+let share = { tried: false, error: null }; // „net use“ се опитва веднъж (и при ръчно копие): при грешна
+// парола опит на всеки няколко минути би заключил потребителя на NAS
 
 // Последният минал час за копие (днес или вчера) и името на файла за него
 function backupSlot(now = new Date()) {
@@ -68,18 +37,6 @@ function backupSlot(now = new Date()) {
   const slot = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
   if (slot > now) slot.setDate(slot.getDate() - 1);
   return { at: slot, file: `data-${fmt(slot)}.json` };
-}
-
-// Записът минава през временен файл, за да не остане половин копие (напр. ако NAS прекъсне)
-function writeFile(dir, name, content) {
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, name), tmp = file + ".tmp";
-  try {
-    fs.writeFileSync(tmp, content);
-    fs.renameSync(tmp, file);
-  } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
-  const now = new Date();
-  fs.utimesSync(file, now, now);
 }
 
 // Данните без продажбите и сесиите. Ако data.json не може да се прочете като JSON, се копира както е.
@@ -93,35 +50,19 @@ function backupContent() {
   } catch { return raw; }
 }
 
-function writeBackup(name) {
-  const content = backupContent();
-  writeFile(BACKUP_DIR, name, content);
+function writeBackup(name, reconnect = false) {
+  writeFile(BACKUP_DIR, name, backupContent());
   lastBackup = { ...lastBackup, at: new Date().toISOString(), file: name, error: null };
-  if (COPY_DIR) {
-    connectShare();
-    try { writeFile(COPY_DIR, name, content); copyHistory(); copyOk(); } catch (e) { copyFailed(e); }
-  }
+  startCopy(reconnect);
   return name;
-}
-
-// Историята (по файл на месец, само се добавя към нея) във втората папка: файловете, които липсват
-// там или са с различен размер
-function copyHistory() {
-  if (!fs.existsSync(HISTORY_DIR)) return;
-  const dest = path.join(COPY_DIR, "history");
-  for (const f of fs.readdirSync(HISTORY_DIR).filter((x) => x.endsWith(".jsonl"))) {
-    const src = path.join(HISTORY_DIR, f), to = path.join(dest, f);
-    let same = false;
-    try { same = fs.statSync(to).size === fs.statSync(src).size; } catch {}
-    if (!same) writeFile(dest, f, fs.readFileSync(src));
-  }
 }
 
 function backup(reason) {
   if (MOCK || !fs.existsSync(DATA_FILE)) return null;
-  if (reason === "manual" && copy.error) connectShare(true); // ръчното копие опитва връзката с NAS отново
   const now = new Date();
-  return writeBackup(`data-${fmt(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${reason}.json`);
+  // ръчното копие опитва връзката с NAS отново
+  return writeBackup(`data-${fmt(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-${reason}.json`,
+    reason === "manual" && !!copy.error);
 }
 
 // Разбираемо съобщение за честите грешки при запис на файл
@@ -130,7 +71,8 @@ function friendlyFsError(e) {
     EROFS: "дискът е само за четене", EEXIST: "на мястото на папката има файл", ENOTDIR: "на мястото на папката има файл",
     ENOENT: "папката или файлът липсва", EBUSY: "файлът е зает от друга програма",
     EHOSTUNREACH: "мрежовото устройство не е достъпно", ENETUNREACH: "мрежовото устройство не е достъпно",
-    EIO: "грешка при четене или запис на устройството", UNKNOWN: "папката не е достъпна" }[e.code];
+    EIO: "грешка при четене или запис на устройството", UNKNOWN: "папката не е достъпна",
+    ETIMEDOUT: "NAS не отговаря" }[e.code];
   return hint ? `${hint} (${e.code})` : e.message;
 }
 
@@ -166,29 +108,72 @@ function copyOk() {
   copy = { error: null, at: new Date().toISOString() };
 }
 
-// Копира във втората папка копията, които я няма там (напр. докато NAS е бил изключен)
-function syncCopies() {
-  if (!COPY_DIR || !fs.existsSync(BACKUP_DIR)) return;
-  connectShare();
-  try {
-    fs.mkdirSync(COPY_DIR, { recursive: true });
-    const there = new Set(fs.readdirSync(COPY_DIR));
-    for (const f of fs.readdirSync(BACKUP_DIR).filter(isBackup)) {
-      if (!there.has(f)) writeFile(COPY_DIR, f, fs.readFileSync(path.join(BACKUP_DIR, f)));
-    }
-    copyHistory();
-    copyOk();
-  } catch (e) { copyFailed(e); }
+// ------------------------------------------------------------ Копиране във втората папка
+const COPY_TIMEOUT = 5 * 60000; // процес, който не е свършил дотогава, се спира
+const COPY_RETRY = 10 * 60000;  // след грешка
+let running = null;  // { promise } — процесът, който копира в момента
+let next = null;     // { promise, resolve, reconnect } — поискано, докато друго копиране още тече
+let lastTry = 0;
+let copiedSlot = null; // копието за деня, след което втората папка е била наред
+
+// Пуска копирането в отделен процес. Връща обещание, което се изпълнява, когато копирането,
+// включващо вече записаните копия, свърши. Ако в момента тече копиране, следващото тръгва след него.
+function startCopy(reconnect = false) {
+  if (!COPY_DIR) return Promise.resolve();
+  if (running) {
+    if (!next) { let resolve; const promise = new Promise((r) => (resolve = r)); next = { promise, resolve, reconnect }; }
+    next.reconnect ||= reconnect;
+    return next.promise;
+  }
+  return runCopy(reconnect);
 }
 
-// Копието за последния минал час, ако още го няма
+function runCopy(reconnect) {
+  lastTry = Date.now();
+  const slot = backupSlot().file;
+  const connect = !!(SHARE && BACKUP_COPY_USER && process.platform === "win32" && (reconnect || !share.tried));
+  if (connect) share.tried = true;
+  const promise = new Promise((resolve) => {
+    let done = false, timer = null;
+    const child = fork(path.join(__dirname, "backup-copy.js"), [], { windowsHide: true, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { child.kill(); } catch {}
+      if (connect && "shareError" in r) share.error = r.shareError;
+      if (r.ok) { copiedSlot = slot; copyOk(); } else copyFailed(r.error);
+      running = null;
+      resolve();
+      if (next) { const n = next; next = null; runCopy(n.reconnect).then(n.resolve); }
+    };
+    timer = setTimeout(() => finish({ ok: false, error: { code: "ETIMEDOUT", message: `не завърши за ${COPY_TIMEOUT / 60000} минути` } }), COPY_TIMEOUT);
+    child.on("message", finish);
+    child.on("error", (e) => finish({ ok: false, error: e }));
+    child.on("exit", (code) => finish({ ok: false, error: { code: "UNKNOWN", message: `процесът за копиране спря (${code})` } }));
+    child.send({ copyDir: COPY_DIR, backupDir: BACKUP_DIR, historyDir: HISTORY_DIR, share: SHARE,
+      user: BACKUP_COPY_USER, password: BACKUP_COPY_PASSWORD, connect });
+  });
+  running = { promise };
+  return promise;
+}
+
+// Изчаква текущото копиране във втората папка, но не повече от ms
+function waitForCopy(ms) {
+  const p = next?.promise || running?.promise;
+  return p ? Promise.race([p, new Promise((r) => setTimeout(r, ms).unref())]) : Promise.resolve();
+}
+
+// Копието за последния минал час, ако още го няма; втората папка — за всяко ново копие за деня
+// или на 10 минути, докато не е достъпна
 function dailyBackup() {
   if (MOCK || !fs.existsSync(DATA_FILE)) return;
   const { file } = backupSlot();
   if (!fs.existsSync(path.join(BACKUP_DIR, file))) {
     try { writeBackup(file); } catch (e) { backupFailed(e); }
   }
-  if (COPY_DIR && (copy.error || !fs.existsSync(path.join(COPY_DIR, file)))) syncCopies();
+  if (!COPY_DIR || running) return;
+  if (copy.error ? Date.now() - lastTry >= COPY_RETRY : copiedSlot !== file) startCopy();
 }
 
 // Време на копие: по-късното от датата в името и датата на файла (старите копия на Windows
@@ -225,8 +210,7 @@ function backupStatus() {
 // Проверка при стартиране и после всяка минута
 function startBackups() {
   dailyBackup();
-  if (COPY_DIR && !copy.error) syncCopies();
   setInterval(dailyBackup, 60 * 1000).unref();
 }
 
-module.exports = { backup, backupFailed, backupStatus, friendlyFsError, startBackups };
+module.exports = { backup, backupFailed, backupStatus, friendlyFsError, startBackups, waitForCopy };

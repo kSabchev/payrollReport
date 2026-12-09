@@ -20,7 +20,17 @@ function slotFile(time) {
   if (slot > now) slot.setDate(slot.getDate() - 1);
   return `data-${fmt(slot)}.json`;
 }
-const PASSED = timeFromNow(-2); // часът за копие вече е минал днес
+const PASSED = timeFromNow(-2);
+
+// Копирането във втората папка е в отделен процес: изчаква условието
+async function waitFor(check, ms = 10000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await check();
+    if (v || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+} // часът за копие вече е минал днес
 
 let srv, api;
 before(async () => {
@@ -59,8 +69,10 @@ test("часът за копие е минал: при стартиране се
   assert.deepEqual(copy, demo);
 });
 
-test("втора папка: старите копия и копието за деня се записват и там", () => {
-  const nas = fs.readdirSync(path.join(srv.dir, "nas")).filter((f) => f !== "history").sort();
+test("втора папка: старите копия и копието за деня се записват и там", async () => {
+  const list = () => { try { return fs.readdirSync(path.join(srv.dir, "nas")).filter((f) => f !== "history").sort(); } catch { return []; } };
+  await waitFor(() => list().length === backups().length);
+  const nas = list();
   assert.deepEqual(nas, backups());
   assert.equal(fs.readFileSync(path.join(srv.dir, "nas", slotFile(PASSED)), "utf8"), fs.readFileSync(path.join(srv.dir, "backups", slotFile(PASSED)), "utf8"));
 });
@@ -148,7 +160,7 @@ test("втората папка не е достъпна: основното к�
     const a = s4.request;
     await a("POST", "/api/setup", { username: "admin", password: "secret123" });
     assert.ok(fs.readdirSync(path.join(s4.dir, "backups")).includes(slotFile(PASSED)));
-    const st = (await a("GET", "/api/state")).json.backup;
+    const st = await waitFor(async () => { const b = (await a("GET", "/api/state")).json.backup; return b.copy.error && b; });
     assert.equal(st.problem.kind, "copy-error");
     assert.ok(st.copy.error);
     const manual = await a("POST", "/api/backup", {});

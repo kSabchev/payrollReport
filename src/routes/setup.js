@@ -3,7 +3,7 @@ const { MOCK } = require("../config");
 const { num, slug, showVal } = require("../util");
 const { data, saveData, emptyStore } = require("../data");
 const { audit } = require("../history");
-const { backup, backupFailed, backupStatus, friendlyFsError } = require("../backup");
+const { backup, backupFailed, backupStatus, friendlyFsError, waitForCopy } = require("../backup");
 const { catalog } = require("../microinvest");
 const importer = require("../import");
 const { sd, storeParam, storesView, ensureFloat, recomputeFloat, floatsAll } = require("../stores");
@@ -155,6 +155,7 @@ module.exports = {
     let file;
     try { file = backup("manual"); } catch (e) { backupFailed(e); throw new Error("Копието не е направено: " + friendlyFsError(e)); }
     audit(user, "backup", `Ръчно резервно копие: ${file}`);
+    await waitForCopy(20000); // резултатът от втората папка, ако NAS отговори бързо
     return { ok: true, backup: backupStatus() };
   },
 
