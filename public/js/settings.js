@@ -22,7 +22,8 @@ function accessHelp() {
   return `<h3>Акаунти</h3>${access}<h3>Резервни копия</h3>${backup || `<p class="help">В демо режим не се правят копия.</p>`}`;
 }
 
-// ------------------------------------------------------------ Показаният период: Excel, печат, обновяване
+// ------------------------------------------------------------ Показаният период: Excel, печат
+// („Обнови от Microinvest“ е до „Обновено …“ над таблицата)
 const PRINTABLE = ["expense", "revenue", "stats"];
 const TAB_NAMES = { expense: "Разходи", revenue: "Приходи", stats: "Статистика" };
 
@@ -35,8 +36,7 @@ function periodActions() {
     <div class="actions" style="justify-content:flex-start;margin-top:0">
       <button class="ghost" data-periodact="excel" title="Отчетът за показания период в Excel">Excel</button>
       <button class="ghost" data-periodact="print" title="Печат или запис като PDF">Печат · ${esc(TAB_NAMES[last])}</button>
-      <button class="ghost" data-periodact="refresh" title="Изтегля наново продажбите за показания период">Обнови от Microinvest</button>
-      <span id="periodMsg" class="muted"></span></div>`;
+    </div>`;
 }
 
 // Печат на последния раздел с данни; после връщане в Настройки
@@ -60,11 +60,7 @@ document.addEventListener("click", async (e) => {
   const act = b.dataset.periodact;
   if (act === "excel") exportExcel(b);
   else if (act === "print") printLast();
-  else if (act === "refresh") {
-    await load(true);
-    const msg = $("#periodMsg");
-    if (msg) msg.textContent = S.syncError ? S.syncError : `Обновено ${new Date().toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}`;
-  }
+  else if (act === "refresh") load(true); // „Обновено …“ и грешката се показват над таблицата
 });
 
 function settingsView() {
