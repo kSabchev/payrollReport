@@ -21,7 +21,8 @@ async function startServer({ env = {}, files = {}, prepare } = {}) {
     cwd: dir,
     // Празните стойности не позволяват на евентуален .env да включи истинска база
     env: { ...process.env, PORT: "0", HOST: "127.0.0.1", DATA_DIR: dir,
-      MI_SQL_DATABASE: "", MI_SQL_USER: "", MI_SQL_PASSWORD: "", MOCK: "", DEMO_LOGIN: "", ...env },
+      MI_SQL_DATABASE: "", MI_SQL_USER: "", MI_SQL_PASSWORD: "", MOCK: "", DEMO_LOGIN: "",
+      AI_EXPORT_DIR: "", ...env }, // AI отчетът е изключен, освен в теста за него
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";

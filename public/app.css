@@ -121,6 +121,8 @@ thead tr.planrow td.plan-pace { color: var(--warn); font-weight: 600;
 thead tr.planrow td.plan-over { color: var(--exp); font-weight: 600; background: color-mix(in srgb, var(--exp) 14%, var(--surface)); }
 thead tr.planrow td.plan input { color: inherit; font-weight: inherit; }
 thead tr.planrow td.plan input::placeholder { color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.collist .untyped { color: var(--exp); font-weight: 700; }
+.err-inline { color: var(--exp); }
 .minibtn.inline { position: static; margin-left: 6px; padding: 1px 6px; font-weight: 400; }
 td.bal-neg { color: var(--exp); font-weight: 600; }
 td .v { padding: 7px 10px; display: block; }

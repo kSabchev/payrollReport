@@ -39,6 +39,55 @@ function periodActions() {
     </div>`;
 }
 
+// Типовете на колоните с разходи (за AI отчета) и кои още нямат тип
+function expenseTypesHelp() {
+  const types = S.meta.expenseTypes || {}, cols = expCols();
+  const list = Object.entries(types).map(([k, v]) => {
+    const names = cols.filter((c) => c.type === k).map((c) => esc(c.name));
+    return `${esc(v)}: ${names.length ? names.join(", ") : `<span class="muted">—</span>`}`;
+  });
+  const none = cols.filter((c) => !(c.type in types)).map((c) => esc(c.name));
+  return `<p class="help">Тип на разходите — ${list.join(" · ")}.
+    ${none.length ? `<span class="err-inline">Без тип: ${none.join(", ")}</span> — натиснете колоната, за да изберете тип.` : ""}</p>`;
+}
+
+// ------------------------------------------------------------ AI отчет (JSON за анализ)
+function aiExportSettings() {
+  const x = S.meta.aiExport;
+  if (!x) return "";
+  if (!x.enabled) return `<h3>AI отчет</h3><p class="help">Изключен. Задава се с AI_EXPORT_DIR в .env (папка за файла).</p>`;
+  const when = x.at ? new Date(x.at).toLocaleString("bg-BG") : null;
+  return `<h3>AI отчет</h3>
+    <p class="help">Файл с разходите (с описанията от „Разни“), приходите по колони и най-продаваните артикули за последните
+      ${x.months} месеца, по дни и по месеци, за анализ с друга програма (напр. ChatGPT или Claude). Преди запис продажбите се
+      обновяват от Microinvest, сборът на магазините се сверява с общия, а телефони, имейли и други лични данни в описанията се скриват.
+      Обновява се всеки ден в ${esc(x.time)} и с бутона. Файлът: <strong>${esc(x.file)}</strong>.
+      ${when ? `Последно обновен: ${esc(when)}` : "Още не е създаден."}
+      <span class="muted">Папката, часът и броят месеци се сменят в .env (AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS).</span></p>
+    ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}</p>` : ""}
+    ${!x.error && x.microinvestOk === false ? `<p class="err">При последното обновяване продажбите не бяха изтеглени от Microinvest — във файла са запазените${x.lastFetch ? ` (от ${esc(new Date(x.lastFetch).toLocaleString("bg-BG"))})` : ""}.</p>` : ""}
+    <div class="actions" style="justify-content:flex-start;margin-top:0"><button class="ghost" data-aiexport ${x.running ? "disabled" : ""}>Обнови AI отчет</button>
+      <span id="aiExportMsg" class="muted">${x.running ? "Обновява се…" : ""}</span></div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-aiexport]");
+  if (!b) return;
+  b.disabled = true;
+  $("#aiExportMsg").textContent = "Обновява се… (може да отнеме до минута)";
+  $("#aiExportMsg").className = "muted";
+  try {
+    const r = await api("/api/ai-export", {});
+    S.meta.aiExport = r.aiExport;
+    render();
+    if ($("#aiExportMsg")) $("#aiExportMsg").textContent = r.aiExport.warnings ? `Обновен, с ${r.aiExport.warnings} предупреждения — вижте „warnings“ във файла.` : "Обновен.";
+  } catch (err) {
+    await refreshMeta().catch(() => {});
+    render();
+    if ($("#aiExportMsg")) { $("#aiExportMsg").textContent = err.message; $("#aiExportMsg").className = "err"; }
+  }
+});
+
 // Печат на последния раздел с данни; после връщане в Настройки
 async function printLast() {
   const back = S.tab;
@@ -94,13 +143,17 @@ function settingsView() {
     <p class="help">Натиснете колона, за да я преименувате, преместите наляво или надясно, или изтриете. С „+ Колона“ се добавя нова.
       Промените важат за всички магазини.</p>
     <div class="row"><span class="muted" style="width:80px">Приходи</span><div class="collist">${revCols().map((c) => `<button data-colmenu="revenue|${c.id}">${esc(c.name)}</button>`).join("")}<button data-addcol="revenue">+ Колона</button></div></div>
-    <div class="row"><span class="muted" style="width:80px">Разходи</span><div class="collist">${expCols().map((c) => `<button data-colmenu="expense|${c.id}">${esc(c.name)}</button>`).join("")}<button data-addcol="expense">+ Колона</button></div></div>
+    <div class="row"><span class="muted" style="width:80px">Разходи</span><div class="collist">${expCols().map((c) => `<button data-colmenu="expense|${c.id}"
+      title="${esc((S.meta.expenseTypes || {})[c.type] || "Некласифицирана — натиснете, за да зададете тип")}">${esc(c.name)}${c.type ? "" : ` <span class="untyped">?</span>`}</button>`).join("")}<button data-addcol="expense">+ Колона</button></div></div>
+    ${expenseTypesHelp()}
 
     ${importSettings()}
 
     <h3>Данни от Microinvest</h3>
     <p class="help">Продажбите се пазят локално след първото зареждане, а последните 3 дни се четат наново всеки път. Ако сте коригирали стари документи в Microinvest, изтеглете всичко наново.</p>
     <button class="ghost" id="clearCache">Изтегли всичко наново</button>
+
+    ${aiExportSettings()}
 
     ${accessHelp()}
   </div>`;
