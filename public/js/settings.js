@@ -70,21 +70,34 @@ function aiExportSettings() {
       <span id="aiExportMsg" class="muted">${x.running ? "Обновява се…" : ""}</span></div>`;
 }
 
+// Резултатът: до бутона в Настройки, иначе (бутонът над таблицата) — в известие долу
+function aiExportNote(text, isErr) {
+  const msg = $("#aiExportMsg");
+  if (msg) { msg.textContent = text; msg.className = isErr ? "err" : "muted"; return; }
+  const box = $("#toast");
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(box._t);
+  box._t = setTimeout(() => (box.hidden = true), isErr ? 12000 : 7000);
+}
+
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-aiexport]");
   if (!b) return;
-  b.disabled = true;
-  $("#aiExportMsg").textContent = "Обновява се… (може да отнеме до минута)";
-  $("#aiExportMsg").className = "muted";
+  S.meta.aiExport = { ...S.meta.aiExport, running: true };
+  render();
+  aiExportNote("AI отчетът се обновява… (може да отнеме до минута)");
   try {
     const r = await api("/api/ai-export", {});
     S.meta.aiExport = r.aiExport;
     render();
-    if ($("#aiExportMsg")) $("#aiExportMsg").textContent = r.aiExport.warnings ? `Обновен, с ${r.aiExport.warnings} предупреждения — вижте „warnings“ във файла.` : "Обновен.";
+    const w = r.aiExport.warnings;
+    aiExportNote(w ? `AI отчетът е обновен, с ${w} ${w === 1 ? "предупреждение" : "предупреждения"} — вижте „warnings“ във файла.` : "AI отчетът е обновен.");
   } catch (err) {
+    S.meta.aiExport = { ...S.meta.aiExport, running: false };
     await refreshMeta().catch(() => {});
     render();
-    if ($("#aiExportMsg")) { $("#aiExportMsg").textContent = err.message; $("#aiExportMsg").className = "err"; }
+    aiExportNote(err.message, true);
   }
 });
 
