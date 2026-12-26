@@ -54,6 +54,10 @@ function updateChrome() {
   const tabName = { expense: "Разходи", revenue: "Приходи", stats: "Статистика", history: "История", settings: "Настройки" }[S.tab];
   $("#printTitle").textContent = `Отчет · ${readOnly() ? "Всички магазини" : storeName(S.store)} · ${p.label} · ${tabName}`;
   document.querySelectorAll("[data-periodact]").forEach((b) => (b.disabled = S.loading));
+  const ai = $("#aiExportTop"); // „Обнови AI отчет“ до „Обнови от Microinvest“ (и в Настройки)
+  ai.hidden = !S.meta.aiExport?.enabled;
+  ai.disabled = !!S.meta.aiExport?.running;
+  ai.textContent = S.meta.aiExport?.running ? "AI отчет…" : "Обнови AI отчет";
   $("#syncInfo").textContent = S.loading ? "Зареждане…" : S.loadedAt ? `Обновено ${S.loadedAt.toLocaleTimeString("bg-BG", { hour: "2-digit", minute: "2-digit" })}${S.meta.mock ? " · демо данни" : ""}` : "";
 }
 
