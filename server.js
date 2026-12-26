@@ -10,6 +10,7 @@
 //   microinvest.js  SQL, групи, продажби       mock.js      демо данни
 //   stores.js       магазини, оборотни пари, отчет по дни
 //   stats.js        статистика                 export.js    отчет в Excel (xlsx.js — файлът)
+//   ai-export.js    AI отчет (JSON за анализ)
 //   routes/*.js     API                        http.js      HTTP сървър и статични файлове
 // Страницата е в public/.
 
@@ -23,6 +24,7 @@ const { logHistory } = require("./src/history");
 const { backup, startBackups } = require("./src/backup");
 const { connectionInfo, startConnectionChecks } = require("./src/microinvest");
 const { createServer } = require("./src/http");
+const { startAiExport } = require("./src/ai-export");
 
 // След преобразуване на данните: копие на стария файл, после запис в новия вид
 if (migratedFrom()) {
@@ -35,6 +37,7 @@ if (migratedFrom()) {
 
 startBackups();
 startConnectionChecks();
+startAiExport();
 
 const server = createServer();
 server.listen(PORT, HOST, () => {

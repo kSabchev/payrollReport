@@ -8,6 +8,7 @@ const { usersList } = require("../auth");
 const { connectionInfo, dbStatus, checkConnection, source, fromDb, catalog, loadCatalog, columnForGroup, mappedColumns, syncRange } = require("../microinvest");
 const { computeStats } = require("../stats");
 const { exportReport } = require("../export");
+const aiExport = require("../ai-export");
 
 const checkPeriod = (from, to) => { if (!isDate(from) || !isDate(to) || from > to) throw new Error("Невалиден период"); };
 const live = require("../live");
@@ -23,7 +24,7 @@ module.exports = {
       stores: storesView(), objects: catalog.objects, objectsError: catalog.objectsError,
       isAdmin: true, // до приложението стигат само администратори
       auth: { enabled: AUTH, user: user && { name: user.name }, users: AUTH ? usersList() : [] },
-      backup: backupStatus(), db: dbStatus(), floats: floatsAll() };
+      backup: backupStatus(), db: dbStatus(), floats: floatsAll(), aiExport: aiExport.aiExportStatus() };
   },
 
   // Обновяване на живо: отворена връзка, по която идват промените на другите потребители
@@ -77,6 +78,13 @@ module.exports = {
     checkPeriod(q.get("from"), q.get("to"));
     const { name, buffer } = await exportReport(q.get("from"), q.get("to"), q.get("store"), user);
     return { file: { name, buffer, type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } };
+  },
+
+  // AI отчет: генерира го сега (бутон „Обнови AI отчет“)
+  "POST /api/ai-export": async (_, __, user) => {
+    const st = await aiExport.generate(user);
+    if (st.error) throw new Error("AI отчетът не е обновен: " + st.error);
+    return { aiExport: st };
   },
 
   // Проверка на връзката с базата сега (бутон „Опитай отново“)

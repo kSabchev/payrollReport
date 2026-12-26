@@ -7,6 +7,8 @@ data.json
 data.json.tmp
 history/
 history-demo/
+ai-export/
+ai-export-demo/
 # Excel файлове за импорт и временните файлове на Excel
 /*.xlsx
 ~$*

@@ -28,6 +28,14 @@ module.exports = {
   BACKUP_COPY_PASSWORD: process.env.BACKUP_COPY_PASSWORD || "",
   // Час за ежедневното копие (BACKUP_TIME=ЧЧ:ММ)
   BACKUP_TIME: /^\d{1,2}:\d{2}$/.test(process.env.BACKUP_TIME || "") ? process.env.BACKUP_TIME : "21:05",
+  // AI отчет: JSON за анализ от други програми (напр. LLM). AI_EXPORT_DIR — папката (по подразбиране
+  // ai-export до данните; празно = изключен), AI_EXPORT_TIME — часът, AI_EXPORT_MONTHS — колко месеца назад
+  AI_EXPORT_DIR: process.env.AI_EXPORT_DIR === undefined ? path.join(DATA_DIR, MOCK ? "ai-export-demo" : "ai-export")
+    : process.env.AI_EXPORT_DIR.trim() ? path.resolve(DATA_DIR, process.env.AI_EXPORT_DIR.trim()) : null,
+  AI_EXPORT_TIME: /^\d{1,2}:\d{2}$/.test(process.env.AI_EXPORT_TIME || "") ? process.env.AI_EXPORT_TIME : "21:15",
+  AI_EXPORT_MONTHS: Math.min(60, Math.max(1, Number(process.env.AI_EXPORT_MONTHS) || 13)),
+  // Колоните с разходи, които са покупка на стока (със запетая); без тях — по името („Стока“, „Доставка“…)
+  AI_EXPORT_GOODS_COLUMNS: (process.env.AI_EXPORT_GOODS_COLUMNS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
   RECENT_DAYS: 3, // последните N дни винаги се презареждат от базата
   // Вход с име и парола. В демо режим е изключен, освен ако DEMO_LOGIN=1.
   AUTH: !MOCK || process.env.DEMO_LOGIN === "1",
