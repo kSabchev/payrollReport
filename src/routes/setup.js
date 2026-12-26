@@ -1,7 +1,7 @@
 // Настройки: колони, групи, общи настройки, магазини, кеш, ръчно резервно копие
 const { MOCK } = require("../config");
 const { num, slug, showVal } = require("../util");
-const { data, saveData, emptyStore } = require("../data");
+const { data, saveData, emptyStore, EXPENSE_TYPES } = require("../data");
 const { audit } = require("../history");
 const { backup, backupFailed, backupStatus, friendlyFsError, waitForCopy } = require("../backup");
 const { catalog } = require("../microinvest");
@@ -9,6 +9,13 @@ const importer = require("../import");
 const { sd, storeParam, storesView, ensureFloat, recomputeFloat, floatsAll } = require("../stores");
 
 const tableName = (t) => (t === "revenue" ? "Приходи" : "Разходи");
+// Тип на колона с разходи: "" = без тип; undefined = без промяна
+function checkType(type) {
+  if (type === undefined || type === "" || type === null) return type ?? undefined;
+  if (!(type in EXPENSE_TYPES)) throw new Error("Невалиден тип на колоната");
+  return type;
+}
+const typeLabel = (t) => EXPENSE_TYPES[t] || "без тип";
 
 module.exports = {
   "POST /api/columns": async (_, b, user) => {
@@ -20,12 +27,21 @@ module.exports = {
       if (!name) throw new Error("Въведете име на колоната");
       const col = { id: slug(name, list), name };
       if (b.table === "expense" && b.kind === "list") col.kind = "list";
+      const type = b.table === "expense" ? checkType(b.type) : undefined;
+      if (type) col.type = type;
       list.push(col);
-      text = `Нова колона в ${where}: „${name}“`;
+      text = `Нова колона в ${where}: „${name}“${type ? ` (${typeLabel(type)})` : ""}`;
     } else if (b.action === "rename") {
       const c = list.find((x) => x.id === b.id);
       if (!c || !name) throw new Error("Невалидни данни");
-      if (c.name !== name) text = `Преименувана колона в ${where}: „${c.name}“ → „${name}“`;
+      const parts = [];
+      if (c.name !== name) parts.push(`Преименувана колона в ${where}: „${c.name}“ → „${name}“`);
+      const type = b.table === "expense" ? checkType(b.type) : undefined;
+      if (type !== undefined && (c.type || "") !== type) {
+        parts.push(`Тип на колона „${name}“ в ${where}: ${typeLabel(c.type)} → ${typeLabel(type)}`);
+        if (type) c.type = type; else delete c.type;
+      }
+      if (parts.length) text = parts.join("; ");
       c.name = name;
     } else if (b.action === "delete") {
       const i = list.findIndex((x) => x.id === b.id);

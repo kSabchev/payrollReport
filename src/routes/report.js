@@ -1,7 +1,7 @@
 // Четене: състояние на програмата, отчет по дни, продажби за ден, история
 const { MOCK, AUTH } = require("../config");
 const { isDate, round2 } = require("../util");
-const { data } = require("../data");
+const { data, EXPENSE_TYPES } = require("../data");
 const { readHistory } = require("../history");
 const { backupStatus } = require("../backup");
 const { usersList } = require("../auth");
@@ -20,7 +20,7 @@ module.exports = {
     let groups = catalog.groups, catalogError = null;
     try { groups = (await loadCatalog(false, user)).groups; } catch (e) { catalogError = e.message; }
     return { settings: data.settings, connection: connectionInfo(), revenueColumns: data.revenueColumns, expenseColumns: data.expenseColumns,
-      groupMap: data.groupMap, groups, mappedColumns: mappedColumns(), catalogError, mock: MOCK,
+      expenseTypes: EXPENSE_TYPES, groupMap: data.groupMap, groups, mappedColumns: mappedColumns(), catalogError, mock: MOCK,
       stores: storesView(), objects: catalog.objects, objectsError: catalog.objectsError,
       isAdmin: true, // до приложението стигат само администратори
       auth: { enabled: AUTH, user: user && { name: user.name }, users: AUTH ? usersList() : [] },

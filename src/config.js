@@ -34,8 +34,6 @@ module.exports = {
     : process.env.AI_EXPORT_DIR.trim() ? path.resolve(DATA_DIR, process.env.AI_EXPORT_DIR.trim()) : null,
   AI_EXPORT_TIME: /^\d{1,2}:\d{2}$/.test(process.env.AI_EXPORT_TIME || "") ? process.env.AI_EXPORT_TIME : "21:15",
   AI_EXPORT_MONTHS: Math.min(60, Math.max(1, Number(process.env.AI_EXPORT_MONTHS) || 13)),
-  // Колоните с разходи, които са покупка на стока (със запетая); без тях — по името („Стока“, „Доставка“…)
-  AI_EXPORT_GOODS_COLUMNS: (process.env.AI_EXPORT_GOODS_COLUMNS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
   RECENT_DAYS: 3, // последните N дни винаги се презареждат от базата
   // Вход с име и парола. В демо режим е изключен, освен ако DEMO_LOGIN=1.
   AUTH: !MOCK || process.env.DEMO_LOGIN === "1",

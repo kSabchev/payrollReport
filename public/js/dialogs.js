@@ -95,16 +95,26 @@ function openList(date, colId) {
   setTimeout(() => $("#dlgBody [data-f=name]")?.focus(), 0);
 }
 
+// Избор на тип на колона с разходи (пази се към колоната, не към името ѝ)
+function typeSelect(current) {
+  const types = S.meta.expenseTypes || {};
+  return `<label class="row"><span class="muted">Тип</span><select class="field" id="ctype">
+    <option value="" ${current ? "" : "selected"}>— некласифицирана —</option>
+    ${Object.entries(types).map(([k, v]) => `<option value="${k}" ${current === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+    <p class="muted" style="margin-top:0">За AI отчета: покупките за препродажба са стока (наличност), а не разход за периода.</p>`;
+}
+
 function openAddColumn(table) {
   showDialog(`<h2>Нова колона в ${table === "revenue" ? "Приходи" : "Разходи"}</h2>
     <div class="row"><input class="field" id="cname" placeholder="Име на колоната"></div>
-    ${table === "expense" ? `<label class="row"><input type="checkbox" id="ckind"> Няколко записа с име и стойност на ден (като „Разни“)</label>` : ""}
+    ${table === "expense" ? `<label class="row"><input type="checkbox" id="ckind"> Няколко записа с име и стойност на ден (като „Разни“)</label>${typeSelect("")}` : ""}
     ${table === "revenue" ? `<p class="muted">Стойностите се въвеждат ръчно. За да идват от Microinvest, свържете групи артикули с колоната в Настройки.</p>` : ""}
     <div class="actions"><button class="ghost" id="cancel">Отказ</button><button class="primary" id="ok">Добави</button></div>`, (root) => {
     $("#cancel", root).onclick = closeDialog;
     const ok = async () => {
       try {
-        await api("/api/columns", { table, action: "add", name: $("#cname", root).value, kind: $("#ckind", root)?.checked ? "list" : undefined });
+        await api("/api/columns", { table, action: "add", name: $("#cname", root).value, kind: $("#ckind", root)?.checked ? "list" : undefined,
+          type: table === "expense" ? $("#ctype", root).value : undefined });
         closeDialog(); await refreshMeta(); load();
       } catch (err) { alert(err.message); }
     };
@@ -118,11 +128,14 @@ function openColumn(table, id) {
   const list = table === "revenue" ? revCols() : expCols(), col = list.find((c) => c.id === id);
   showDialog(`<h2>Колона „${esc(col.name)}“</h2>
     <div class="row"><input class="field" id="cname" value="${esc(col.name)}"></div>
+    ${table === "expense" ? typeSelect(col.type || "") : ""}
     <div class="row"><button class="ghost" id="left">← Наляво</button><button class="ghost" id="right">Надясно →</button></div>
     <div class="actions"><button class="danger" id="del">Изтрий колоната</button><button class="ghost" id="cancel">Отказ</button><button class="primary" id="ok">Запази</button></div>`, (root) => {
     const act = async (body) => { try { await api("/api/columns", { table, id, ...body }); await refreshMeta(); load(); return true; } catch (err) { alert(err.message); } };
     $("#cancel", root).onclick = closeDialog;
-    $("#ok", root).onclick = async () => { if (await act({ action: "rename", name: $("#cname", root).value })) closeDialog(); };
+    $("#ok", root).onclick = async () => {
+      if (await act({ action: "rename", name: $("#cname", root).value, type: table === "expense" ? $("#ctype", root).value : undefined })) closeDialog();
+    };
     $("#left", root).onclick = () => act({ action: "move", dir: -1 });
     $("#right", root).onclick = () => act({ action: "move", dir: 1 });
     $("#del", root).onclick = async () => {

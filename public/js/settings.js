@@ -39,6 +39,18 @@ function periodActions() {
     </div>`;
 }
 
+// Типовете на колоните с разходи (за AI отчета) и кои още нямат тип
+function expenseTypesHelp() {
+  const types = S.meta.expenseTypes || {}, cols = expCols();
+  const list = Object.entries(types).map(([k, v]) => {
+    const names = cols.filter((c) => c.type === k).map((c) => esc(c.name));
+    return `${esc(v)}: ${names.length ? names.join(", ") : `<span class="muted">—</span>`}`;
+  });
+  const none = cols.filter((c) => !(c.type in types)).map((c) => esc(c.name));
+  return `<p class="help">Тип на разходите — ${list.join(" · ")}.
+    ${none.length ? `<span class="err-inline">Без тип: ${none.join(", ")}</span> — натиснете колоната, за да изберете тип.` : ""}</p>`;
+}
+
 // ------------------------------------------------------------ AI отчет (JSON за анализ)
 function aiExportSettings() {
   const x = S.meta.aiExport;
@@ -131,7 +143,9 @@ function settingsView() {
     <p class="help">Натиснете колона, за да я преименувате, преместите наляво или надясно, или изтриете. С „+ Колона“ се добавя нова.
       Промените важат за всички магазини.</p>
     <div class="row"><span class="muted" style="width:80px">Приходи</span><div class="collist">${revCols().map((c) => `<button data-colmenu="revenue|${c.id}">${esc(c.name)}</button>`).join("")}<button data-addcol="revenue">+ Колона</button></div></div>
-    <div class="row"><span class="muted" style="width:80px">Разходи</span><div class="collist">${expCols().map((c) => `<button data-colmenu="expense|${c.id}">${esc(c.name)}</button>`).join("")}<button data-addcol="expense">+ Колона</button></div></div>
+    <div class="row"><span class="muted" style="width:80px">Разходи</span><div class="collist">${expCols().map((c) => `<button data-colmenu="expense|${c.id}"
+      title="${esc((S.meta.expenseTypes || {})[c.type] || "Некласифицирана — натиснете, за да зададете тип")}">${esc(c.name)}${c.type ? "" : ` <span class="untyped">?</span>`}</button>`).join("")}<button data-addcol="expense">+ Колона</button></div></div>
+    ${expenseTypesHelp()}
 
     ${importSettings()}
 

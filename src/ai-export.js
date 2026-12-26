@@ -12,9 +12,9 @@
 //   проверява за пароли, сесии и ключове. Ако такива има, файлът не се записва.
 const fsp = require("fs/promises");
 const path = require("path");
-const { AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS, AI_EXPORT_GOODS_COLUMNS } = require("./config");
+const { AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS } = require("./config");
 const { fmt, parse, round2 } = require("./util");
-const { data } = require("./data");
+const { data, EXPENSE_TYPES } = require("./data");
 const { logHistory } = require("./history");
 const { source, fromDb, loadCatalog, columnForGroup, syncRange, dbStatus } = require("./microinvest");
 const { storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = require("./stores");
@@ -84,23 +84,20 @@ function securityCheck(report, json) {
 }
 
 // ---------------------------------------------------------------- Финансова логика
-// Вид на колоната с разходи: покупка на стока (влиза в наличността, не е разход за периода), заплати
-// или текущ разход. Колоните за стока са от AI_EXPORT_GOODS_COLUMNS в .env, иначе по името.
-function expenseType(name) {
-  if (AI_EXPORT_GOODS_COLUMNS.length) { if (AI_EXPORT_GOODS_COLUMNS.includes(name.trim().toLowerCase())) return "goods_purchase"; }
-  else if (/сток|доставк|покупк/i.test(name)) return "goods_purchase";
-  if (/заплат|възнагр|осигур/i.test(name)) return "salaries";
-  return "operating";
-}
+// Тип на колоната с разходи — зададен в Настройки → Колони и пазен в колоната (към id-то ѝ):
+// resale (покупка за препродажба), operating (оперативен), other (друг). Без тип = unclassified.
+const expenseType = (col) => (col.type in EXPENSE_TYPES ? col.type : "unclassified");
+const BY_TYPE = { resale: "resalePurchases", operating: "operatingExpenses", other: "otherExpenses", unclassified: "unclassified" };
 
 const MEANING = {
   revenue: "Оборот от продажби по продажни цени (без отстъпка за себестойността на продадената стока). НЕ е печалба.",
   salesMinusRecordedExpenses: "Оборот минус въведените разходи за месеца. НЕ е печалба: не е извадена себестойността на продадената стока, "
-    + "а покупките на стока (goods_purchase) са разход за наличност, която може още да не е продадена. Може да липсват разходи, платени извън програмата.",
+    + "а покупките за препродажба (resale) са разход за наличност, която може още да не е продадена. Може да липсват разходи, платени извън програмата.",
   budget: "Заложени (планирани) разходи за месеца — лимит, а не реално платени суми.",
   cashFloat: "Оборотни пари в касата на магазина: началната сума за месеца минус платените от касата разходи. "
     + "Това НЕ са свободни пари и НЕ е печалба — сумата е предназначена за разходите на магазина и се нулира в началото на месеца.",
-  goodsPurchases: "Покупки на стока — инвестиция в наличност, не разход за периода.",
+  resalePurchases: "Покупки на стока за препродажба — инвестиция в наличност, не разход за периода.",
+  unclassified: "Разходи в колони, на които още не е зададен тип — не може да се каже дали са покупка на стока или разход.",
 };
 
 function dayRow(d, stats) {
@@ -142,8 +139,9 @@ function monthRows(days, sel, from, to) {
     const revenue = {}, expenses = {};
     for (const c of data.revenueColumns) revenue[c.name] = round2(ds.reduce((s, d) => s + (d.revenue[c.id] || 0), 0));
     for (const c of data.expenseColumns) expenses[c.name] = round2(ds.reduce((s, d) => s + expVal(d.expenses[c.id]), 0));
-    const byType = { goods_purchase: 0, salaries: 0, operating: 0 };
-    for (const c of data.expenseColumns) byType[expenseType(c.name)] += expenses[c.name];
+    const byType = Object.fromEntries(Object.values(BY_TYPE).map((k) => [k, 0]));
+    for (const c of data.expenseColumns) byType[BY_TYPE[expenseType(c)]] += expenses[c.name];
+    for (const k in byType) byType[k] = round2(byType[k]);
     const plan = Object.fromEntries(Object.entries(plans[month]?.cols || {}).map(([id, v]) => [colName(data.expenseColumns, id), v]));
     const last = ds.findLast((d) => d.balance != null);
     return {
@@ -151,7 +149,7 @@ function monthRows(days, sel, from, to) {
       daysWithoutMicroinvestData: ds.filter((d) => !d.loaded).length,
       revenue: { total: total(revenue), byColumn: revenue },
       expenses: { total: total(expenses), byColumn: expenses,
-        byType: { goodsPurchases: round2(byType.goods_purchase), salaries: round2(byType.salaries), operating: round2(byType.operating) } },
+        byType },
       salesMinusRecordedExpenses: round2(total(revenue) - total(expenses)),
       ...(Object.keys(plan).length ? { budget: { total: total(plan), byColumn: plan } } : {}),
       ...(last ? { cashFloatRemainingAtEnd: round2(last.balance) } : {}),
@@ -282,6 +280,8 @@ async function buildAiReport(user = null, now = new Date()) {
     allStores = { months: monthRows(days, sel, from, to), topItems: { period: await topItems(sel, from, to, TOP_PERIOD, user, warnings) } };
   }
   const reconciliation = reconcile(stores, allStores?.months, from, to, warnings);
+  const unclassified = data.expenseColumns.filter((c) => expenseType(c) === "unclassified").map((c) => c.name);
+  if (unclassified.length) warnings.push(`Колони с разходи без тип (некласифицирани): ${unclassified.join(", ")} — задайте тип в Настройки → Колони.`);
   if (stats.transfers.length) {
     warnings.push(`${stats.transfers.length} разхода приличат на трансфер между магазини (possibleInternalTransfer) — проверете ги, за да не се броят двойно.`);
   }
@@ -307,14 +307,14 @@ async function buildAiReport(user = null, now = new Date()) {
       note: "Продажбите се пазят по дни; последните 3 дни се изтеглят наново при всяко обновяване. Подробно за всеки магазин: stores[].freshness.",
     },
     meaning: MEANING,
-    expenseColumnTypes: Object.fromEntries(data.expenseColumns.map((c) => [c.name, expenseType(c.name)])),
-    expenseColumnTypesNote: (AI_EXPORT_GOODS_COLUMNS.length ? "Колоните за покупка на стока са зададени от собственика. " : "Видът е определен автоматично по името на колоната. ")
-      + "goods_purchase — покупка на стока, salaries — заплати, operating — текущ разход.",
+    expenseColumnTypes: data.expenseColumns.map((c) => ({ id: c.id, name: c.name, type: expenseType(c), label: EXPENSE_TYPES[c.type] || "Некласифицирана" })),
+    expenseColumnTypesNote: "Типът е зададен от собственика за всяка колона: resale — покупка за препродажба, operating — оперативен разход, "
+      + "other — друг разход, unclassified — още не е зададен. Сумите по тип са в months[].expenses.byType.",
     privacy: "Без клиенти, потребители, пароли и сесии. Телефони, имейли, ЕГН, IBAN и номера на карти в описанията са заменени с [..]."
       + (stats.hidden ? ` Скрити: ${stats.hidden}.` : ""),
     reconciliation,
     fields: {
-      "stores[].months[]": "по месеци: revenue, expenses (byColumn и byType), salesMinusRecordedExpenses, budget (заложени разходи), cashFloatRemainingAtEnd — вижте meaning",
+      "stores[].months[]": "по месеци: revenue, expenses (byColumn и byType — по типа на колоната от expenseColumnTypes), salesMinusRecordedExpenses, budget (заложени разходи), cashFloatRemainingAtEnd — вижте meaning",
       "stores[].days[]": "по дни: revenue.byColumn, expenses.byColumn, expenses.items (описанията от списъците, напр. „Разни“), cashFloatRemaining",
       "stores[].days[].revenue.fromMicroinvest": "false = продажбите за деня не са изтеглени (приходите са 0 или въведени ръчно); липсва, когато са изтеглени",
       "stores[].days[].revenue.manuallyEdited": "колоните с ръчно въведени приходи вместо тези от Microinvest (само ако има)",

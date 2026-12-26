@@ -82,4 +82,7 @@ function saveData() {
   fs.renameSync(tmp, DATA_FILE);
 }
 
-module.exports = { data, saveData, emptyStore, migratedFrom: () => migratedFrom };
+// Тип на колона с разходи (пази се в колоната, т.е. към постоянния ѝ id). Без тип = некласифицирана.
+const EXPENSE_TYPES = { resale: "Покупка за препродажба", operating: "Оперативен разход", other: "Друг разход" };
+
+module.exports = { data, saveData, emptyStore, EXPENSE_TYPES, migratedFrom: () => migratedFrom };

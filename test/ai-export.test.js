@@ -21,10 +21,18 @@ async function waitFor(check, ms = 15000) {
 
 let srv, api, file;
 before(async () => {
-  srv = await startServer({ env: { MOCK: "1", AI_EXPORT_DIR: "ai", AI_EXPORT_TIME: PASSED, AI_EXPORT_MONTHS: "2", AI_EXPORT_GOODS_COLUMNS: "Стока, Телефони" },
+  srv = await startServer({ env: { MOCK: "1", AI_EXPORT_DIR: "ai", AI_EXPORT_TIME: PASSED, AI_EXPORT_MONTHS: "2" },
     files: { "data-demo.json": path.join(ROOT, "data-demo.json") } });
   api = srv.request;
   file = path.join(srv.dir, "ai", "crazyphone_latest.json");
+  // типовете на колоните се задават в Настройки (пазят се в колоната)
+  for (const [id, type] of [["goods", "resale"], ["phones", "resale"], ["salaries", "operating"], ["misc", "other"]]) {
+    const c = (await api("GET", "/api/state")).json.expenseColumns.find((x) => x.id === id);
+    const r = await api("POST", "/api/columns", { table: "expense", action: "rename", id, name: c.name, type });
+    if (r.status !== 200) throw new Error(r.text);
+  }
+  await waitFor(() => fs.existsSync(file));
+  await api("POST", "/api/ai-export", {});
 });
 after(() => srv?.stop());
 
@@ -38,7 +46,7 @@ test("часът е минал: отчетът се създава при ста
   assert.equal(r.period.from, `${first.getFullYear()}-${pad(first.getMonth() + 1)}-01`);
   assert.equal(r.period.to, `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`);
   assert.equal(r.currency, "EUR");
-  assert.deepEqual(r.warnings, []);
+  assert.deepEqual(r.warnings.filter((w) => !/без тип/.test(w)), []);
   assert.equal(r.stores.length, 2);
   assert.ok(r.allStores, "сборът на магазините");
   assert.ok(!fs.existsSync(file + ".tmp"));
@@ -135,19 +143,23 @@ test("магазини: един и същ обект на два магазин
 
 test("финансова логика: оборотът, остатъкът и бюджетът не са представени като печалба", () => {
   const r = read();
-  for (const k of ["revenue", "salesMinusRecordedExpenses", "budget", "cashFloat", "goodsPurchases"]) assert.ok(r.meaning[k], k);
+  for (const k of ["revenue", "salesMinusRecordedExpenses", "budget", "cashFloat", "resalePurchases", "unclassified"]) assert.ok(r.meaning[k], k);
   assert.match(r.meaning.salesMinusRecordedExpenses, /НЕ е печалба/);
   assert.match(r.meaning.cashFloat, /НЕ са свободни пари/);
-  // колоните за стока са от .env
-  assert.equal(r.expenseColumnTypes["Стока"], "goods_purchase");
-  assert.equal(r.expenseColumnTypes["Телефони"], "goods_purchase");
-  assert.equal(r.expenseColumnTypes["Заплати"], "salaries");
-  assert.equal(r.expenseColumnTypes["Разни"], "operating");
+  // типовете са от настройките на колоните (по id); незададените са некласифицирани
+  const type = (id) => r.expenseColumnTypes.find((c) => c.id === id);
+  assert.deepEqual(type("goods"), { id: "goods", name: "Стока", type: "resale", label: "Покупка за препродажба" });
+  assert.equal(type("phones").type, "resale");
+  assert.equal(type("salaries").type, "operating");
+  assert.equal(type("misc").type, "other");
+  assert.equal(type("bills").type, "unclassified");
+  assert.ok(r.warnings.some((w) => /без тип/.test(w) && /Сметки/.test(w)));
   const json = fs.readFileSync(file, "utf8");
   assert.ok(!/"profit"|revenueMinusExpenses|"cashBalance/.test(json), "без полета, които звучат като печалба или свободни пари");
   for (const st of r.stores) for (const m of st.months) {
     const t = m.expenses.byType;
-    assert.equal(Math.round((t.goodsPurchases + t.salaries + t.operating) * 100) / 100, m.expenses.total);
+    assert.deepEqual(Object.keys(t), ["resalePurchases", "operatingExpenses", "otherExpenses", "unclassified"]);
+    assert.equal(Math.round((t.resalePurchases + t.operatingExpenses + t.otherExpenses + t.unclassified) * 100) / 100, m.expenses.total);
   }
 });
 
@@ -212,4 +224,29 @@ test("актуалност: без връзка с Microinvest файлът се
     for (const u of d.users) { assert.ok(!json.includes(u.hash)); assert.ok(!json.includes(u.username)); }
     for (const id of Object.keys(d.sessions)) assert.ok(!json.includes(id));
   } finally { await s3.stop(); }
+});
+
+test("тип на колона: пази се към id-то, остава при преименуване; новите колони са некласифицирани", async () => {
+  const col = (id) => (async () => (await api("GET", "/api/state")).json.expenseColumns.find((c) => c.id === id))();
+  const add = await api("POST", "/api/columns", { table: "expense", action: "add", name: "Наем" });
+  assert.equal(add.status, 200, add.text);
+  const id = (await api("GET", "/api/state")).json.expenseColumns.find((c) => c.name === "Наем").id;
+  assert.equal((await col(id)).type, undefined); // нова колона — некласифицирана
+  assert.equal((await api("POST", "/api/columns", { table: "expense", action: "rename", id, name: "Наем", type: "operating" })).status, 200);
+  assert.equal((await api("POST", "/api/columns", { table: "expense", action: "rename", id, name: "Наем на обекта" })).status, 200);
+  assert.equal((await col(id)).type, "operating"); // типът е към колоната, не към името
+  await api("POST", "/api/ai-export", {});
+  assert.deepEqual(read().expenseColumnTypes.find((c) => c.id === id), { id, name: "Наем на обекта", type: "operating", label: "Оперативен разход" });
+  // изчистване и невалиден тип
+  assert.equal((await api("POST", "/api/columns", { table: "expense", action: "rename", id, name: "Наем на обекта", type: "" })).status, 200);
+  assert.equal((await col(id)).type, undefined);
+  const bad = await api("POST", "/api/columns", { table: "expense", action: "rename", id, name: "Наем на обекта", type: "profit" });
+  assert.equal(bad.status, 400);
+  // с тип още при добавяне; в историята е записана смяната на типа
+  assert.equal((await api("POST", "/api/columns", { table: "expense", action: "add", name: "Аксесоари", type: "resale" })).status, 200);
+  assert.equal((await api("GET", "/api/state")).json.expenseColumns.find((c) => c.name === "Аксесоари").type, "resale");
+  const day = new Date().toISOString().slice(0, 10);
+  const h = (await api("GET", `/api/history?from=${day}&to=${day}&kind=change`)).json.entries;
+  assert.ok(h.some((e) => /Тип на колона „Наем“ в Разходи: без тип → Оперативен разход/.test(e.text)), JSON.stringify(h.map((e) => e.text)));
+  assert.equal((await api("GET", "/api/state")).json.expenseTypes.resale, "Покупка за препродажба");
 });
