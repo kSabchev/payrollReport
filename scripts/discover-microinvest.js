@@ -29,6 +29,9 @@ const config = {
 const TABLES = ["Operations", "Goods", "GoodsGroups", "Objects", "Store", "Partners", "VATGroups", "Payments",
   "Lots", "Users", "UsersGroups", "PartnersGroups", "ObjectsGroups", "Documents", "PriceRules", "Currencies", "System", "Configuration"];
 
+// Таблици, до които може да има права само над някои колони
+const PARTIAL = { Partners: ["ID", "Code", "Company"] };
+
 let pool;
 const out = { generatedAt: new Date().toISOString(), database: config.database, login: config.user, tables: {}, checks: {}, errors: {} };
 
@@ -69,8 +72,15 @@ async function main() {
       out.tables[t] = { access: true, columns: Object.keys(r.recordset.columns) };
       console.log(`  ✓ ${t}: ${out.tables[t].columns.length} колони`);
     } catch (err) {
-      out.tables[t] = { access: false, error: err.message.slice(0, 200) };
-      console.log(`  – ${t}: ${err.message.slice(0, 120)}`);
+      // Права само над някои колони (напр. Partners: ID, Code, Company) — SELECT * се отказва
+      const partial = PARTIAL[t] && await pool.request().query(`SELECT TOP 0 ${PARTIAL[t].join(", ")} FROM dbo.[${t}]`).then(() => true, () => false);
+      if (partial) {
+        out.tables[t] = { access: "columns", columns: PARTIAL[t] };
+        console.log(`  ✓ ${t}: само колоните ${PARTIAL[t].join(", ")}`);
+      } else {
+        out.tables[t] = { access: false, error: err.message.slice(0, 200) };
+        console.log(`  – ${t}: ${err.message.slice(0, 120)}`);
+      }
     }
   }
 
@@ -147,10 +157,63 @@ async function main() {
   // 8. Малки справочни таблици без лични данни
   if (out.tables.Objects?.access) out.checks.objects = await q("objects", "SELECT ID AS id, Code AS code, Name AS name FROM dbo.Objects");
   if (out.tables.VATGroups?.access) out.checks.vatGroups = await q("vatGroups", "SELECT * FROM dbo.VATGroups");
-  if (out.tables.Partners?.access) out.checks.partners = await q("partners", "SELECT COUNT(*) AS total FROM dbo.Partners");
+  if (out.tables.Partners?.access) out.checks.partners = await q("partners", "SELECT COUNT(ID) AS total FROM dbo.Partners");
   if (out.tables.Payments?.access) out.checks.payments = await q("payments", `SELECT ${has("Payments", "OperType") ? "p.OperType AS operType," : ""} COUNT(*) AS cnt
     FROM dbo.Payments p WITH (NOLOCK) ${has("Payments", "OperType") ? "GROUP BY p.OperType" : ""}`);
   if (out.tables.Currencies?.access) out.checks.currencies = await q("currencies", "SELECT * FROM dbo.Currencies");
+
+  // 9. Уточнения (след първата проверка)
+  console.log("Уточнения:");
+  // Валута по години: дали старите операции са в лева (преди 2026) — за 24-месечната история
+  if (has(O, "CurrencyID")) out.checks.currencyByYear = await q("currencyByYear", `SELECT YEAR(o.[Date]) AS yr, o.OperType AS operType,
+      o.CurrencyID AS currencyId, ${has(O, "CurrencyRate") ? "o.CurrencyRate AS rate," : ""} COUNT(*) AS cnt,
+      AVG(CASE WHEN o.PriceOut > 0 THEN o.PriceOut END) AS avgPriceOut, AVG(CASE WHEN o.PriceIn > 0 THEN o.PriceIn END) AS avgPriceIn
+    FROM dbo.Operations o WITH (NOLOCK) WHERE o.OperType IN (1, 2)
+    GROUP BY YEAR(o.[Date]), o.OperType, o.CurrencyID${has(O, "CurrencyRate") ? ", o.CurrencyRate" : ""} ORDER BY yr, operType`);
+  // Артикулите с вид, различен от обикновена стока (услуги и др.)
+  if (g) out.checks.goodsSpecialTypes = await q("goodsSpecialTypes", `SELECT g.ID AS id, g.Code AS code, g.Name AS name, g.[Type] AS type,
+      g.PriceIn AS priceIn, g.PriceOut2 AS priceOut2 FROM dbo.Goods g WHERE ISNULL(g.[Type], 0) <> 0 ORDER BY g.[Type], g.ID`);
+  // Продажби без доставна цена и с нулева продажна цена: кои артикули (за себестойността и „нулевите изписвания“)
+  if (g) {
+    for (const [name, cond] of [["salesZeroCost", "ISNULL(o.PriceIn, 0) = 0"], ["salesZeroPrice", "ISNULL(o.PriceOut, 0) = 0"]]) {
+      out.checks[name] = await q(name, `SELECT TOP 25 o.GoodID AS goodId, g.Code AS code, g.Name AS name, g.[Type] AS type, COUNT(*) AS cnt,
+          SUM(o.Qtty) AS qtty, SUM(o.Qtty * o.PriceOut) AS revenue, MAX(o.[Date]) AS lastDate
+        FROM dbo.Operations o WITH (NOLOCK) LEFT JOIN dbo.Goods g ON g.ID = o.GoodID
+        WHERE o.OperType = 2 AND ${cond} AND o.[Date] >= ${since}
+        GROUP BY o.GoodID, g.Code, g.Name, g.[Type] ORDER BY cnt DESC`);
+    }
+  }
+  // Документите от видове 4, 19 и 34: какво са (по 5 последни, с брой редове и суми; партньорът само като номер)
+  out.checks.docsByType = await q("docsByType", `WITH d AS (SELECT o.OperType AS operType, o.Acct AS acct, MIN(o.[Date]) AS date, MIN(o.ObjectID) AS objectId,
+      MAX(o.ObjectID) AS objectId2, MIN(o.PartnerID) AS partnerId, COUNT(*) AS lines, SUM(o.Qtty) AS qtty,
+      SUM(CASE WHEN o.Qtty < 0 THEN 1 ELSE 0 END) AS negLines, SUM(o.Qtty * o.PriceIn) AS valueIn, SUM(o.Qtty * o.PriceOut) AS valueOut,
+      SUM(o.Discount) AS sumDiscount, ROW_NUMBER() OVER (PARTITION BY o.OperType ORDER BY MIN(o.[Date]) DESC, o.Acct DESC) AS rn
+    FROM dbo.Operations o WITH (NOLOCK) WHERE o.OperType IN (4, 19, 34) GROUP BY o.OperType, o.Acct)
+    SELECT * FROM d WHERE rn <= 5 ORDER BY operType, rn`);
+  // Ревизия (вид 4): Qtty и Discount спрямо наличността сега — какво точно пазят
+  if (out.tables.Store?.access) out.checks.revisionVsStore = await q("revisionVsStore", `SELECT TOP 15 o.Acct AS acct, o.GoodID AS goodId,
+      o.Qtty AS qtty, o.Discount AS discount, o.PriceIn AS priceIn, s.Qtty AS storeQttyNow
+    FROM dbo.Operations o WITH (NOLOCK) LEFT JOIN dbo.Store s ON s.GoodID = o.GoodID AND s.ObjectID = o.ObjectID
+    WHERE o.OperType = 4 ORDER BY o.[Date] DESC, o.ID DESC`);
+  // Плащания: начин (Mode), вид (Type), с падеж, суми за последните 12 месеца
+  if (out.tables.Payments?.access) out.checks.paymentsDetail = await q("paymentsDetail", `SELECT p.OperType AS operType, p.Mode AS mode, p.[Type] AS type,
+      p.[Sign] AS sign, COUNT(*) AS cnt, SUM(p.Qtty) AS amount, SUM(CASE WHEN p.EndDate IS NOT NULL THEN 1 ELSE 0 END) AS withEndDate,
+      MIN(p.[Date]) AS firstDate, MAX(p.[Date]) AS lastDate
+    FROM dbo.Payments p WITH (NOLOCK) WHERE p.[Date] >= DATEADD(month, -12, CAST(GETDATE() AS date))
+    GROUP BY p.OperType, p.Mode, p.[Type], p.[Sign] ORDER BY p.OperType, cnt DESC`);
+  // Доставки за 12 месеца: стойност по документи срещу платеното (за „платено/дължимо“)
+  if (out.tables.Payments?.access) out.checks.deliveriesVsPayments = await q("deliveriesVsPayments", `SELECT
+      (SELECT SUM(o.Qtty * o.PriceIn) FROM dbo.Operations o WITH (NOLOCK) WHERE o.OperType = 1 AND o.[Date] >= DATEADD(month, -12, CAST(GETDATE() AS date))) AS deliveriesValue,
+      (SELECT SUM(p.Qtty) FROM dbo.Payments p WITH (NOLOCK) WHERE p.OperType = 1 AND p.[Date] >= DATEADD(month, -12, CAST(GETDATE() AS date))) AS deliveriesPaid`);
+  // Полета в номенклатурата, които може да носят марка или категория (Catalog1-3, Name2, Description)
+  if (g) {
+    const fields = ["Catalog1", "Catalog2", "Catalog3", "Name2", "Description", "BarCode1"].filter((c) => has("Goods", c));
+    out.checks.goodsFieldsFilled = await q("goodsFieldsFilled", `SELECT ${fields.map((c) => `SUM(CASE WHEN DATALENGTH(g.[${c}]) > 0 THEN 1 ELSE 0 END) AS [${c}]`).join(", ")} FROM dbo.Goods g`);
+    for (const c of ["Catalog1", "Catalog2", "Catalog3"].filter((x) => has("Goods", x))) {
+      out.checks[`goods${c}Values`] = await q(`goods${c}Values`, `SELECT TOP 15 g.[${c}] AS val, COUNT(*) AS goods FROM dbo.Goods g
+        WHERE LEN(LTRIM(ISNULL(g.[${c}], ''))) > 0 GROUP BY g.[${c}] ORDER BY goods DESC`);
+    }
+  }
 }
 
 main()
