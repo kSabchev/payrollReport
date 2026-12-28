@@ -186,7 +186,7 @@ async function productSections(user, period, { redact }) {
     goodsSoldWithoutCost: { quantity: q3(sumF(noCost, "noCostQtty")), products: new Set(noCost.map((r) => r.goodId)).size,
       note: "Продадени стоки без доставна цена в Microinvest — себестойността и маржът им са непълни (null, когато за целия ред няма цена)." },
     gifts: { quantity: q3(sumF(gifts, "freeQtty")), products: new Set(gifts.map((r) => r.goodId)).size,
-      note: "Продажби на цена 0 (подаръци към покупка) — само се отчитат; себестойността им е в cost на реда." },
+      note: "Продажби на цена 0 — подаръци към покупка или изписване на стока (напр. при ревизия); само се отчитат, себестойността им е в cost на реда." },
     negativeStockRows: invTotals.reduce((a, t) => a + t.negativeRows, 0),
     productsMissingFromRegistry: missingProducts.length,
     ...(unknownOps.length ? { unknownOperationTypes: unknownOps } : {}),
@@ -255,7 +255,7 @@ const PRODUCT_FIELDS = {
   "registries.objects": "Обектите в Microinvest; store — магазинът в приложението, към който е свързан обектът (null = не е свързан, напр. склад).",
   "inventory": "Наличност сега по обект и артикул; costValue — по средна доставна цена (НЕ по продажна цена). negativeRows — редове с отрицателна наличност.",
   "salesByProduct.monthly": "Продажби на стоки по месец, обект и артикул за периода на отчета: revenue — оборот по продажни цени; cost — себестойност по средна доставна цена "
-    + "(null, ако за целия ред няма доставна цена); giftQty — продадени на цена 0 (подаръци); qtyWithoutCost — количество без доставна цена. Маржът е revenue − cost.",
+    + "(null, ако за целия ред няма доставна цена); giftQty — продадени на цена 0 (подаръци или изписване); qtyWithoutCost — количество без доставна цена. Маржът е revenue − cost.",
   "salesByProduct.olderByGroup": "Същото за предходните месеци, но само по групи артикули.",
   "salesByProduct.services": "Услугите — отделно, за целия период (и по-старите месеци). Без себестойност и марж.",
   "salesByProduct.daily": "Продажби по дни за последните 90 дни (стоки и услуги).",

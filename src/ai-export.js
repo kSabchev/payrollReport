@@ -10,6 +10,7 @@
 // - сумите са с обяснение какво НЕ са (оборот, а не печалба; остатъкът не е свободни пари);
 // - в текстовете се скриват телефони, имейли, ЕГН, IBAN и номера на карти, а целият файл се
 //   проверява за пароли, сесии и ключове. Ако такива има, файлът не се записва.
+// Заедно с него се записва и кратката версия crazyphone_summary.json (ai-summary.js).
 // Версия 2.0 добавя данни по артикули (ai-products.js): справочници, наличности, продажби и доставки
 // по артикул, трансфери. Ако те не се прочетат, файлът се записва без тях (validationStatus = warnings).
 const fsp = require("fs/promises");
@@ -21,8 +22,10 @@ const { logHistory } = require("./history");
 const { source, fromDb, loadCatalog, columnForGroup, syncRange, dbStatus } = require("./microinvest");
 const { sd, storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = require("./stores");
 const { productSections, PRODUCT_FIELDS } = require("./ai-products");
+const { buildSummary } = require("./ai-summary");
 
 const FILE = "crazyphone_latest.json";
+const SUMMARY_FILE = "crazyphone_summary.json"; // кратката версия (ai-summary.js)
 const SCHEMA_VERSION = "2.0";
 const TOP_PERIOD = 30;   // най-продавани за целия период
 const TOP_MONTH = 10;    // най-продавани за всеки месец
@@ -399,12 +402,16 @@ function generate(user = null) {
       const report = await buildAiReport(user);
       const json = toJson(report);
       securityCheck(report, json);
+      const summary = buildSummary(report);
+      const summaryJson = toJson(summary);
+      securityCheck(summary, summaryJson);
       await fsp.mkdir(AI_EXPORT_DIR, { recursive: true });
-      const file = path.join(AI_EXPORT_DIR, FILE), tmp = file + ".tmp";
-      await fsp.writeFile(tmp, json);
-      await fsp.rename(tmp, file);
+      // и двата файла първо във временни, после се заменят
+      const files = [[FILE, json], [SUMMARY_FILE, summaryJson]].map(([name, text]) => [path.join(AI_EXPORT_DIR, name), text]);
+      for (const [file, text] of files) await fsp.writeFile(file + ".tmp", text);
+      for (const [file] of files) await fsp.rename(file + ".tmp", file);
       if (state.error) logHistory({ kind: "change", action: "ai-export-restored", text: "AI отчетът се обновява отново" });
-      state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json),
+      state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json), summaryBytes: Buffer.byteLength(summaryJson),
         microinvestOk: report.freshness.microinvestRefreshOk, lastFetch: report.freshness.lastSuccessfulMicroinvestFetch };
     } catch (e) {
       const message = e.code ? `${e.code}: ${e.message}` : e.message;
@@ -445,6 +452,7 @@ function startAiExport() {
 
 function aiExportStatus() {
   return { enabled: !!AI_EXPORT_DIR, dir: AI_EXPORT_DIR, file: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, FILE) : null,
+    summaryFile: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, SUMMARY_FILE) : null, summaryBytes: state.summaryBytes ?? null,
     time: AI_EXPORT_TIME, months: AI_EXPORT_MONTHS, at: state.at, error: state.error, warnings: state.warnings ?? null,
     microinvestOk: state.microinvestOk ?? null, bytes: state.bytes ?? null, lastFetch: state.lastFetch ?? null, running: !!state.running };
 }

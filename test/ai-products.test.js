@@ -164,3 +164,48 @@ test("грешка при данните по артикули: отчетът �
     assert.equal(rep.validationStatus.status, "warnings");
   } finally { source.productSales = sales; }
 });
+
+// ---- Кратката версия (crazyphone_summary.json)
+test("кратка версия: записва се до пълния файл; всички артикули, месеците = пълния отчет", () => {
+  const file = path.join(srv.dir, "ai", "crazyphone_summary.json");
+  assert.ok(fs.existsSync(file));
+  const s = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(s.schemaVersion, "2.0");
+  assert.equal(s.generatedAt, r.generatedAt);
+  assert.ok(Buffer.byteLength(fs.readFileSync(file)) < text.length / 2, "по-малък от половината");
+  // всички артикули: продаваните + непродаваните = справочника
+  const ids = [...s.products.rows, ...s.unsoldProducts.rows].map((x) => x[0]).sort((a, b) => a - b);
+  assert.deepEqual(ids, r.registries.products.rows.map((x) => x[0]).sort((a, b) => a - b));
+  assert.equal(s.totals.products, ids.length);
+  // подредени по оборот; услугите са без себестойност и марж
+  const P = Object.fromEntries(s.products.cols.map((c, i) => [c, i]));
+  const rev = s.products.rows.map((x) => x[P.revenue]);
+  assert.deepEqual(rev, [...rev].sort((a, b) => b - a));
+  for (const x of s.products.rows.filter((x) => x[P.kind] === "service")) { assert.equal(x[P.cost], null); assert.equal(x[P.marginPct], null); }
+  // протекторът е без доставна цена: марж null, флаг noCost
+  const p5 = s.products.rows.find((x) => x[0] === 5);
+  assert.equal(p5[P.marginPct], null);
+  assert.match(p5[P.flags], /noCost/);
+  // месеците: оборотът = приходите в приложението; брутният марж = оборот от стоки − себестойност
+  const M = Object.fromEntries(s.months.cols.map((c, i) => [c, i]));
+  for (const m of r.allStores.months) {
+    const x = s.months.rows.find((y) => y[M.month] === m.month);
+    assert.ok(Math.abs(x[M.revenue] - m.revenue.total) < 0.5, m.month);
+    assert.ok(Math.abs(x[M.grossMargin] - (x[M.goodsRevenue] - x[M.cost])) < 0.02);
+  }
+  assert.ok(s.previousMonths.rows.length && s.previousMonths.rows.every((x) => x[0] < r.period.from.slice(0, 7)));
+  // групите и доставчиците — сумите за периода
+  const G = Object.fromEntries(s.groups.cols.map((c, i) => [c, i]));
+  assert.ok(Math.abs(s.groups.rows.reduce((a, x) => a + x[G.revenue], 0) - s.months.rows.reduce((a, x) => a + x[M.revenue], 0)) < 0.5);
+  const pur = r.purchases.byProduct;
+  const V = Object.fromEntries(s.suppliers.cols.map((c, i) => [c, i]));
+  assert.ok(Math.abs(s.suppliers.rows.reduce((a, x) => a + x[V.value], 0) - pur.rows.reduce((a, x) => a + x[pur.cols.indexOf("value")], 0)) < 0.5);
+});
+
+test("кратка версия без данни по артикули: само месеците, с бележка", () => {
+  const { buildSummary } = require("../src/ai-summary");
+  const { salesByProduct, registries, ...rest } = r;
+  const s = buildSummary(rest);
+  assert.equal(s.months.length, r.allStores.months.length);
+  assert.match(s.note, /липсват/);
+});
