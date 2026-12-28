@@ -10,6 +10,8 @@
 // - сумите са с обяснение какво НЕ са (оборот, а не печалба; остатъкът не е свободни пари);
 // - в текстовете се скриват телефони, имейли, ЕГН, IBAN и номера на карти, а целият файл се
 //   проверява за пароли, сесии и ключове. Ако такива има, файлът не се записва.
+// Версия 2.0 добавя данни по артикули (ai-products.js): справочници, наличности, продажби и доставки
+// по артикул, трансфери. Ако те не се прочетат, файлът се записва без тях (validationStatus = warnings).
 const fsp = require("fs/promises");
 const path = require("path");
 const { AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS } = require("./config");
@@ -18,8 +20,10 @@ const { data, EXPENSE_TYPES } = require("./data");
 const { logHistory } = require("./history");
 const { source, fromDb, loadCatalog, columnForGroup, syncRange, dbStatus } = require("./microinvest");
 const { sd, storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = require("./stores");
+const { productSections, PRODUCT_FIELDS } = require("./ai-products");
 
 const FILE = "crazyphone_latest.json";
+const SCHEMA_VERSION = "2.0";
 const TOP_PERIOD = 30;   // най-продавани за целия период
 const TOP_MONTH = 10;    // най-продавани за всеки месец
 const RETRY = 30 * 60000; // след грешка при автоматичното обновяване
@@ -305,10 +309,20 @@ async function buildAiReport(user = null, now = new Date()) {
   if (stats.transfers.length) {
     warnings.push(`${stats.transfers.length} разхода приличат на трансфер между магазини (possibleInternalTransfer) — проверете ги, за да не се броят двойно.`);
   }
+  // v2: артикули, наличности, доставки (ако се провали — останалото се записва, с грешката)
+  let v2 = null, v2Error = null;
+  try { v2 = await productSections(user, { from, to }, { redact }); } catch (e) {
+    v2Error = e.message;
+    warnings.push(`Данните по артикули не са изтеглени от Microinvest: ${e.message}`);
+  }
+  if (v2) for (const c of v2.checks) if (!c.ok) warnings.push(`Проверка ${c.check}: ${c.detail}`);
+  const checks = [...reconciliation.checks, ...(v2 ? v2.checks : [{ check: "productData", ok: false, detail: v2Error }])];
+  const failed = checks.filter((c) => !c.ok).map((c) => c.check);
   const db = dbStatus();
   const lastFetch = Math.max(0, ...stores.map((s) => Date.parse(s.freshness.lastSuccessfulMicroinvestFetch || 0) || 0));
 
   return {
+    schemaVersion: SCHEMA_VERSION,
     about: "Отчет за приходите и разходите на магазин(и) от програмата PayrollReport, за анализ. "
       + "Приходите са продажбите от Microinvest Склад Про по колони (групи артикули), разходите са въведени ръчно в програмата.",
     generatedAt: localIso(at),
@@ -326,12 +340,21 @@ async function buildAiReport(user = null, now = new Date()) {
       stale: stores.some((s) => s.freshness.stale) || !!syncError,
       note: "Продажбите се пазят по дни; последните 3 дни се изтеглят наново при всяко обновяване. Подробно за всеки магазин: stores[].freshness.",
     },
+    validationStatus: { status: failed.length ? "warnings" : "ok", ...(failed.length ? { failedChecks: failed } : {}),
+      note: "Подробно: reconciliation (магазините) и checks (всички проверки); предупрежденията — в warnings." , checks },
+    dataSources: [
+      { name: "Microinvest Склад Про", access: "само четене", ...(db.mock ? { demoData: true } : {}),
+        used: "продажби по дни и групи (приходите); артикули, наличности, продажби по артикул, доставки, трансфери, връщания, брой документи",
+        fetchedAt: v2 ? localIso(v2.fetchedAt) : null, ...(v2Error ? { error: v2Error } : {}) },
+      { name: "PayrollReport", used: "разходи, заложени разходи, оборотни пари, колони и магазини (въведени ръчно)" },
+    ],
+    dataCoverage: { period: { from, to }, ...(v2 ? v2.coverage : {}) },
     meaning: MEANING,
     expenseColumnTypes: data.expenseColumns.map((c) => ({ id: c.id, name: c.name, type: expenseType(c), label: EXPENSE_TYPES[c.type] || "Некласифицирана",
       ...(c.hidden ? { hidden: true } : {}) })),
     expenseColumnTypesNote: "Типът е зададен от собственика за всяка колона: resale — покупка за препродажба, operating — оперативен разход, "
       + "other — друг разход, unclassified — още не е зададен. Сумите по тип са в months[].expenses.byType.",
-    privacy: "Без клиенти, потребители, пароли и сесии. Телефони, имейли, ЕГН, IBAN и номера на карти в описанията са заменени с [..]."
+    privacy: "Без клиенти, потребители, пароли и сесии. От партньорите — само доставчиците (фирма и код). Телефони, имейли, ЕГН, IBAN и номера на карти в описанията са заменени с [..]."
       + (stats.hidden ? ` Скрити: ${stats.hidden}.` : ""),
     reconciliation,
     fields: {
@@ -343,20 +366,24 @@ async function buildAiReport(user = null, now = new Date()) {
       "stores[].freshness": "кога са изтеглени продажбите на магазина от Microinvest, последният ден с продажби, дни без данни",
       "stores[].topItems": "най-продавани артикули по сума: period — за целия период, byMonth — по месеци",
       allStores: "сборът на всички магазини (само когато са няколко); проверката е в reconciliation",
+      ...PRODUCT_FIELDS,
     },
     columns: { revenue: data.revenueColumns.map((c) => c.name), expenses: data.expenseColumns.map((c) => c.name) },
     stores,
     ...(allStores ? { allStores } : {}),
     ...(stats.transfers.length ? { possibleInternalTransfers: stats.transfers } : {}),
+    ...(v2 ? v2.sections : {}),
     warnings,
   };
 }
 
-// JSON с отстъпи, но всеки ден на един ред — по-малък файл (по-малко токени за LLM), а пак четим
+// JSON с отстъпи, но всеки ден и всеки ред на таблица на един ред — по-малък файл (по-малко токени за LLM), а пак четим
 function toJson(report) {
   const marks = [];
   const json = JSON.stringify(report, (k, v) => {
-    if (k === "days" && Array.isArray(v)) return v.map((d) => { marks.push(JSON.stringify(d)); return `\u0000${marks.length - 1}`; });
+    const mark = (x) => { marks.push(JSON.stringify(x)); return `\u0000${marks.length - 1}`; };
+    if ((k === "days" || k === "rows") && Array.isArray(v)) return v.map(mark);
+    if (k === "cols" && Array.isArray(v)) return mark(v);
     return v;
   }, 1);
   return json.replace(/"\\u0000(\d+)"/g, (_, i) => marks[i]);
@@ -377,7 +404,7 @@ function generate(user = null) {
       await fsp.writeFile(tmp, json);
       await fsp.rename(tmp, file);
       if (state.error) logHistory({ kind: "change", action: "ai-export-restored", text: "AI отчетът се обновява отново" });
-      state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length,
+      state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json),
         microinvestOk: report.freshness.microinvestRefreshOk, lastFetch: report.freshness.lastSuccessfulMicroinvestFetch };
     } catch (e) {
       const message = e.code ? `${e.code}: ${e.message}` : e.message;
@@ -419,7 +446,7 @@ function startAiExport() {
 function aiExportStatus() {
   return { enabled: !!AI_EXPORT_DIR, dir: AI_EXPORT_DIR, file: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, FILE) : null,
     time: AI_EXPORT_TIME, months: AI_EXPORT_MONTHS, at: state.at, error: state.error, warnings: state.warnings ?? null,
-    microinvestOk: state.microinvestOk ?? null, lastFetch: state.lastFetch ?? null, running: !!state.running };
+    microinvestOk: state.microinvestOk ?? null, bytes: state.bytes ?? null, lastFetch: state.lastFetch ?? null, running: !!state.running };
 }
 
 module.exports = { generate, startAiExport, aiExportStatus, buildAiReport, exportPeriod, redact, securityCheck, expenseType, toJson };
