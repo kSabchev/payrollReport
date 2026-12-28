@@ -15,3 +15,5 @@ ai-export-demo/
 # Данните на демото (началните са в data-demo.json)
 data-demo.local.json
 *.tmp
+# Резултат от scripts/discover-microinvest.js
+discovery-*.json
