@@ -52,16 +52,18 @@ function expenseTypesHelp() {
 }
 
 // ------------------------------------------------------------ AI отчет (JSON за анализ)
+const kb = (n) => (n >= 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
 function aiExportSettings() {
   const x = S.meta.aiExport;
   if (!x) return "";
   if (!x.enabled) return `<h3>AI отчет</h3><p class="help">Изключен. Задава се с AI_EXPORT_DIR в .env (папка за файла).</p>`;
   const when = x.at ? new Date(x.at).toLocaleString("bg-BG") : null;
   return `<h3>AI отчет</h3>
-    <p class="help">Файл с разходите (с описанията от „Разни“), приходите по колони и най-продаваните артикули за последните
-      ${x.months} месеца, по дни и по месеци, за анализ с друга програма (напр. ChatGPT или Claude). Преди запис продажбите се
+    <p class="help">Файл с разходите (с описанията от „Разни“), приходите по колони, артикулите, наличностите, продажбите и доставките
+      по артикул за последните ${x.months} месеца, за анализ с друга програма (напр. ChatGPT или Claude). Преди запис продажбите се
       обновяват от Microinvest, сборът на магазините се сверява с общия, а телефони, имейли и други лични данни в описанията се скриват.
-      Обновява се всеки ден в ${esc(x.time)} и с бутона. Файлът: <strong>${esc(x.file)}</strong>.
+      Обновява се всеки ден в ${esc(x.time)} и с бутона. Пълният файл: <strong>${esc(x.file)}</strong>${x.bytes ? ` (${kb(x.bytes)})` : ""};
+      кратката версия (по-малко токени): <strong>${esc(x.summaryFile)}</strong>${x.summaryBytes ? ` (${kb(x.summaryBytes)})` : ""}.
       ${when ? `Последно обновен: ${esc(when)}` : "Още не е създаден."}
       <span class="muted">Папката, часът и броят месеци се сменят в .env (AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS).</span></p>
     ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}</p>` : ""}
