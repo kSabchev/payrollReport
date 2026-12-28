@@ -12,14 +12,14 @@ const aiExport = require("../ai-export");
 
 const checkPeriod = (from, to) => { if (!isDate(from) || !isDate(to) || from > to) throw new Error("Невалиден период"); };
 const live = require("../live");
-const { storeParam, objectIdsOf, storesView, refreshFloat, floatsAll, buildReport, planFor } = require("../stores");
+const { storeParam, objectIdsOf, storesView, refreshFloat, floatsAll, buildReport, planFor, columnsView } = require("../stores");
 
 module.exports = {
   "GET /api/state": async (_, __, user) => {
     refreshFloat();
     let groups = catalog.groups, catalogError = null;
     try { groups = (await loadCatalog(false, user)).groups; } catch (e) { catalogError = e.message; }
-    return { settings: data.settings, connection: connectionInfo(), revenueColumns: data.revenueColumns, expenseColumns: data.expenseColumns,
+    return { settings: data.settings, connection: connectionInfo(), revenueColumns: columnsView("revenue"), expenseColumns: columnsView("expense"),
       expenseTypes: EXPENSE_TYPES, groupMap: data.groupMap, groups, mappedColumns: mappedColumns(), catalogError, mock: MOCK,
       stores: storesView(), objects: catalog.objects, objectsError: catalog.objectsError,
       isAdmin: true, // до приложението стигат само администратори

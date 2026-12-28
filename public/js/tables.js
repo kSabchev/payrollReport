@@ -69,8 +69,9 @@ function heat(v, max, kind) {
 }
 
 function revenueTable() {
-  const cols = revCols(), mapped = new Set(S.meta.mappedColumns), R = rows();
+  const all = revCols(), cols = shownCols(all), mapped = new Set(S.meta.mappedColumns), R = rows();
   if (!R.length) return `<div class="tablewrap"><div class="empty">Няма данни за периода.</div></div>`;
+  const hid = hiddenWithValues(all, (d, c) => d.revenue[c.id]), hidVal = (d) => hid.reduce((s, c) => s + (d.revenue[c.id] || 0), 0);
   const max = Object.fromEntries(cols.map((c) => [c.id, heatMax(R, (d) => d.revenue[c.id] || 0)]));
   const body = R.map((r) => {
     const cells = cols.map((c) => {
@@ -83,18 +84,21 @@ function revenueTable() {
       }
       return `<td class="${h.cls}"${h.style}><input data-key="${key}" data-rev="${d.date}|${c.id}" inputmode="decimal" value="${v ? m(v) : ""}" aria-label="${esc(c.name)} ${d.date}"></td>`;
     }).join("");
-    return `<tr class="${rowClass(r)}">${rowHead(r)}<td class="total"><span class="v">${m(sum(r.days, revTotal))}</span></td>${cells}<td></td></tr>`;
+    return `<tr class="${rowClass(r)}">${rowHead(r)}<td class="total"><span class="v">${m(sum(r.days, revTotal))}</span></td>${cells}${hiddenCell(hid, r.days, hidVal)}<td></td></tr>`;
   }).join("");
-  const foot = cols.map((c) => `<td>${m(sum(S.days, (d) => d.revenue[c.id] || 0))}</td>`).join("");
+  const foot = cols.map((c) => `<td>${m(sum(S.days, (d) => d.revenue[c.id] || 0))}</td>`).join("") + (hid.length ? `<td>${m(sum(S.days, hidVal))}</td>` : "");
   return `<div class="tablewrap"><table class="grid">
-    <thead><tr><th>${byGroupRows() ? "Месец" : "Дата"}</th><th class="total">Обща стойност</th>${cols.map((c) => colHead("revenue", c)).join("")}${addHead("revenue")}</tr></thead>
+    <thead><tr><th>${byGroupRows() ? "Месец" : "Дата"}</th><th class="total">Обща стойност</th>${cols.map((c) => colHead("revenue", c)).join("")}${hiddenHead(hid)}${addHead("revenue")}</tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr><th>Общо</th><td>${m(sum(S.days, revTotal))}</td>${foot}<td></td></tr></tfoot></table></div>`;
 }
 
 function expenseTable() {
-  const cols = expCols(), R = rows();
+  const all = expCols(), cols = shownCols(all), R = rows();
   if (!R.length) return `<div class="tablewrap"><div class="empty">Няма данни за периода.</div></div>`;
+  // скритите колони с разходи в периода или със заложени за месеца
+  const pm = planMonth(), hidPlan = (c) => !!(pm && S.plan?.[pm]?.cols?.[c.id]);
+  const hid = all.filter((c) => c.hidden && (hidPlan(c) || S.days.some((d) => expVal(d, c)))), hidVal = (d) => hid.reduce((s, c) => s + expVal(d, c), 0);
   const max = Object.fromEntries(cols.map((c) => [c.id, heatMax(R, (d) => expVal(d, c))]));
   const body = R.map((r) => {
     const cells = cols.map((c) => {
@@ -109,14 +113,22 @@ function expenseTable() {
       const v = d.expenses[c.id];
       return `<td class="${h.cls}"${h.style}><input data-key="${key}" data-exp="${d.date}|${c.id}" inputmode="decimal" value="${v != null ? m(v) : ""}" aria-label="${esc(c.name)} ${d.date}"></td>`;
     }).join("");
-    return `<tr class="${rowClass(r)}">${rowHead(r)}<td class="total"><span class="v">${m(sum(r.days, expTotal))}</span></td>${balCell(r.days)}${cells}<td></td></tr>`;
+    return `<tr class="${rowClass(r)}">${rowHead(r)}<td class="total"><span class="v">${m(sum(r.days, expTotal))}</span></td>${balCell(r.days)}${cells}${hiddenCell(hid, r.days, hidVal)}<td></td></tr>`;
   }).join("");
-  const foot = cols.map((c) => `<td>${m(sum(S.days, (d) => expVal(d, c)))}</td>`).join("");
+  const foot = cols.map((c) => `<td>${m(sum(S.days, (d) => expVal(d, c)))}</td>`).join("") + (hid.length ? `<td>${m(sum(S.days, hidVal))}</td>` : "");
   const endBal = lastBalance(S.days);
   return `<div class="tablewrap"><table class="grid">
-    <thead>${planRow(cols)}<tr><th>${byGroupRows() ? "Месец" : "Дата"}</th><th class="total">Общо</th><th title="Оборотни пари минус разходите от началото на месеца">Остатък</th>${cols.map((c) => colHead("expense", c)).join("")}${addHead("expense")}</tr></thead>
+    <thead>${planRow(cols, all, hid)}<tr><th>${byGroupRows() ? "Месец" : "Дата"}</th><th class="total">Общо</th><th title="Оборотни пари минус разходите от началото на месеца">Остатък</th>${cols.map((c) => colHead("expense", c)).join("")}${hiddenHead(hid)}${addHead("expense")}</tr></thead>
     <tbody>${body}</tbody>
     <tfoot><tr><th>Общо</th><td>${m(sum(S.days, expTotal))}</td><td class="${balClass(S.days)}">${endBal == null ? "" : m(endBal)}</td>${foot}<td></td></tr></tfoot></table></div>`;
+}
+
+// Колона „Скрити“: сборът на скритите колони, които имат стойности в периода (само за четене)
+function hiddenHead(hid) {
+  return hid.length ? `<th class="hiddencol" title="Скрити колони: ${esc(hid.map((c) => c.name).join(", "))}. Стойностите им се броят в общата сума и остатъка. Показват се от Настройки → Колони.">Скрити</th>` : "";
+}
+function hiddenCell(hid, days, val) {
+  return hid.length ? `<td class="hiddencol"><span class="v">${mOrBlank(sum(days, val))}</span></td>` : "";
 }
 
 // ------------------------------------------------------------ Заложени разходи за месеца
@@ -147,13 +159,13 @@ function floatForMonth(month) {
   return { amount, reset };
 }
 
-function planRow(cols) {
+function planRow(cols, all = cols, hid = []) {
   const month = planMonth();
   if (!month) return "";
   const p = S.plan?.[month] || { cols: {}, prev: false };
   const planned = (c) => p.cols[c.id] || 0;
   const spent = (c) => sum(S.days, (d) => expVal(d, c));
-  const total = cols.reduce((s, c) => s + planned(c), 0);
+  const total = all.reduce((s, c) => s + planned(c), 0); // и заложеното за скритите колони
   const fl = floatForMonth(month), elapsed = monthElapsed(month);
   const floatNote = fl.reset ? "" : " (по подразбиране — месецът още не е нулиран)";
   const over = total > fl.amount;
@@ -178,7 +190,7 @@ function planRow(cols) {
   return `<tr class="planrow"><th title="Заложени разходи за месеца">Заложени${copy}</th>
     <td class="total ${over ? "plan-over" : ""}" title="${esc(totalTitle)}"><span class="v">${total ? m(total) : ""}</span></td>
     <td class="${total && left < 0 ? "bal-neg" : "muted"}" title="Оборотни ${m(fl.amount)} минус заложените${floatNote}"><span class="v">${total ? m(left) : ""}</span></td>
-    ${cells}<td></td></tr>`;
+    ${cells}${hid.length ? `<td class="hiddencol"><span class="v">${mOrBlank(hid.reduce((s, c) => s + planned(c), 0))}</span></td>` : ""}<td></td></tr>`;
 }
 
 // Остатък в края на последния ден с изчислена стойност

@@ -84,6 +84,10 @@ const byGroupRows = () => canGroup() && S.group === "month";
 // ------------------------------------------------------------ Изчисления
 const revCols = () => S.meta.revenueColumns;
 const expCols = () => S.meta.expenseColumns;
+// Скритите колони не се показват в таблицата, но се броят в сумите (revTotal/expTotal са по всички)
+const shownCols = (cols) => cols.filter((c) => !c.hidden);
+// Скритите колони със стойности в показания период — за колоната „Скрити“ в таблицата
+const hiddenWithValues = (cols, val) => cols.filter((c) => c.hidden && S.days.some((d) => val(d, c)));
 const expVal = (day, col) => { const v = day.expenses[col.id]; return Array.isArray(v) ? v.reduce((s, i) => s + (i.value || 0), 0) : (v || 0); };
 const revTotal = (day) => revCols().reduce((s, c) => s + (day.revenue[c.id] || 0), 0);
 const expTotal = (day) => expCols().reduce((s, c) => s + expVal(day, c), 0);
