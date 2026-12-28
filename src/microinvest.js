@@ -1,4 +1,5 @@
-// База на Microinvest Склад Про (SQL Server), само за четене: Operations, Goods, GoodsGroups, Objects.
+// База на Microinvest Склад Про (SQL Server), само за четене: Operations, Goods, GoodsGroups, Objects,
+// а за AI отчета и Store (наличности) и Partners (само ID, Code, Company на доставчиците).
 // Продажбите се сумират в базата по ден, обект и група и се пазят в data.cache.
 const { MOCK, RECENT_DAYS } = require("./config");
 const { fmt, daysBetween, round2 } = require("./util");
@@ -120,6 +121,11 @@ function salesFilter(from, to, objectIds = null) {
 }
 // Реалната цена на продажбата (с корекциите от панела за продажба), с или без ДДС
 const AMOUNT = "o.Qtty * (o.PriceOut + CASE WHEN @vat = 1 THEN o.VATOut ELSE 0 END)";
+// Себестойността на реда (средната доставна цена към момента на операцията)
+const COST = "o.Qtty * (o.PriceIn + CASE WHEN @vat = 1 THEN o.VATIn ELSE 0 END)";
+const PERIOD = { month: "CONVERT(char(7), o.[Date], 120)", day: "CONVERT(char(10), o.[Date], 120)" };
+const RANGE = "o.[Date] >= @from AND o.[Date] < DATEADD(day, 1, @to)";
+const rangeParams = (from, to) => ({ from: [sql.Date, toSqlDate(from)], to: [sql.Date, toSqlDate(to)], vat: [sql.Bit, data.settings.withVat] });
 
 const sqlSource = {
   groups: () => query("SELECT ID AS id, Code AS code, Name AS name FROM GoodsGroups"),
@@ -155,6 +161,60 @@ const sqlSource = {
       WHERE ${where}
       GROUP BY o.GoodID, g.Name, g.Code, g.GroupID
       ORDER BY SUM(${AMOUNT}) DESC`, params);
+  },
+
+  // ---- AI отчет v2 (артикули). Само SELECT; видовете операции и периодите са фиксирани в кода.
+  // Продажби (вид 2) по период ("month" = "YYYY-MM", "day" = "YYYY-MM-DD"), обект и артикул:
+  // [{ period, objectId, goodId, qtty, amount, cost, freeQtty, noCostQtty }]
+  productSales(from, to, by) {
+    const p = PERIOD[by];
+    if (!p) throw new Error(`Непознат период: ${by}`);
+    return query(`SELECT ${p} AS period, o.ObjectID AS objectId, o.GoodID AS goodId, SUM(o.Qtty) AS qtty,
+        SUM(${AMOUNT}) AS amount, SUM(${COST}) AS cost,
+        SUM(CASE WHEN o.PriceOut = 0 THEN o.Qtty ELSE 0 END) AS freeQtty,
+        SUM(CASE WHEN o.PriceIn = 0 THEN o.Qtty ELSE 0 END) AS noCostQtty
+      FROM Operations o
+      WHERE o.OperType = 2 AND ${RANGE}
+      GROUP BY ${p}, o.ObjectID, o.GoodID`, rangeParams(from, to));
+  },
+
+  // Доставки (1), трансфери (7 — влиза, 8 — излиза) и връщания (34) по месец, вид, обект, артикул и партньор
+  productMoves(from, to) {
+    const p = PERIOD.month;
+    return query(`SELECT ${p} AS period, o.OperType AS operType, o.ObjectID AS objectId, o.GoodID AS goodId, o.PartnerID AS partnerId,
+        SUM(o.Qtty) AS qtty, SUM(${COST}) AS value, SUM(${AMOUNT}) AS amount
+      FROM Operations o
+      WHERE o.OperType IN (1, 7, 8, 34) AND ${RANGE}
+      GROUP BY ${p}, o.OperType, o.ObjectID, o.GoodID, o.PartnerID`, rangeParams(from, to));
+  },
+
+  // Брой документи по месец и вид операция: [{ period, operType, docs, lines }]
+  docCounts(from, to) {
+    const p = PERIOD.month;
+    return query(`SELECT ${p} AS period, o.OperType AS operType, COUNT(DISTINCT o.Acct) AS docs, COUNT(*) AS lines
+      FROM Operations o WHERE ${RANGE}
+      GROUP BY ${p}, o.OperType`, rangeParams(from, to));
+  },
+
+  // Артикулите с движение от дадена дата или с наличност
+  goods(from) {
+    return query(`SELECT g.ID AS id, g.Code AS code, g.Name AS name, g.GroupID AS groupId, g.Type AS type,
+        g.PriceIn AS cost, g.PriceOut2 AS price, g.MinQtty AS minQtty, g.NormalQtty AS normalQtty, g.Deleted AS deleted
+      FROM Goods g
+      WHERE g.ID IN (SELECT o.GoodID FROM Operations o WHERE o.[Date] >= @from)
+         OR g.ID IN (SELECT s.GoodID FROM Store s WHERE s.Qtty <> 0)`, { from: [sql.Date, toSqlDate(from)] });
+  },
+
+  // Наличност сега по обект и артикул (стойност по средна доставна цена): [{ objectId, goodId, qtty, value }]
+  stock() {
+    return query(`SELECT s.ObjectID AS objectId, s.GoodID AS goodId, SUM(s.Qtty) AS qtty, SUM(s.Qtty * s.Price) AS value
+      FROM Store s GROUP BY s.ObjectID, s.GoodID HAVING SUM(s.Qtty) <> 0`);
+  },
+
+  // Доставчиците (партньори с доставки от дадена дата) — само ID, код и фирма
+  suppliers(from) {
+    return query(`SELECT p.ID AS id, p.Code AS code, p.Company AS name FROM Partners p
+      WHERE p.ID IN (SELECT o.PartnerID FROM Operations o WHERE o.OperType = 1 AND o.[Date] >= @from)`, { from: [sql.Date, toSqlDate(from)] });
   },
 };
 
