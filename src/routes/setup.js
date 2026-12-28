@@ -6,7 +6,7 @@ const { audit } = require("../history");
 const { backup, backupFailed, backupStatus, friendlyFsError, waitForCopy } = require("../backup");
 const { catalog } = require("../microinvest");
 const importer = require("../import");
-const { sd, storeParam, storesView, ensureFloat, recomputeFloat, floatsAll } = require("../stores");
+const { sd, storeParam, storesView, ensureFloat, recomputeFloat, floatsAll, columnHasData } = require("../stores");
 
 const tableName = (t) => (t === "revenue" ? "Приходи" : "Разходи");
 // Тип на колона с разходи: "" = без тип; undefined = без промяна
@@ -16,6 +16,12 @@ function checkType(type) {
   return type;
 }
 const typeLabel = (t) => EXPENSE_TYPES[t] || "без тип";
+// Две колони с едно и също име в една таблица не се допускат (без значение главни/малки букви)
+function checkUniqueName(list, name, id = null) {
+  const key = name.trim().toLocaleLowerCase("bg");
+  const other = list.find((c) => c.id !== id && c.name.trim().toLocaleLowerCase("bg") === key);
+  if (other) throw new Error(`Вече има колона „${other.name}“${other.hidden ? " (скрита — покажете я от Настройки → Колони)" : ""}`);
+}
 
 module.exports = {
   "POST /api/columns": async (_, b, user) => {
@@ -25,6 +31,7 @@ module.exports = {
     let text;
     if (b.action === "add") {
       if (!name) throw new Error("Въведете име на колоната");
+      checkUniqueName(list, name);
       const col = { id: slug(name, list), name };
       if (b.table === "expense" && b.kind === "list") col.kind = "list";
       const type = b.table === "expense" ? checkType(b.type) : undefined;
@@ -34,6 +41,7 @@ module.exports = {
     } else if (b.action === "rename") {
       const c = list.find((x) => x.id === b.id);
       if (!c || !name) throw new Error("Невалидни данни");
+      checkUniqueName(list, name, c.id);
       const parts = [];
       if (c.name !== name) parts.push(`Преименувана колона в ${where}: „${c.name}“ → „${name}“`);
       const type = b.table === "expense" ? checkType(b.type) : undefined;
@@ -47,9 +55,22 @@ module.exports = {
       const i = list.findIndex((x) => x.id === b.id);
       if (i < 0) throw new Error("Няма такава колона");
       if (b.table === "revenue" && data.settings.defaultRevenueColumn === b.id) throw new Error("Това е колоната по подразбиране за продажбите. Изберете друга в Настройки, преди да я изтриете.");
+      if (columnHasData(b.table, b.id)) {
+        throw new Error("В колоната има данни, затова не може да се изтрие — само да се скрие. Скритата колона не се показва в таблицата, "
+          + "но стойностите ѝ се броят в сумите, остатъка и отчетите.");
+      }
       text = `Изтрита колона в ${where}: „${list[i].name}“`;
       list.splice(i, 1);
       if (b.table === "revenue") for (const g in data.groupMap) if (data.groupMap[g] === b.id) delete data.groupMap[g];
+    } else if (b.action === "hide" || b.action === "show") {
+      const c = list.find((x) => x.id === b.id);
+      if (!c) throw new Error("Няма такава колона");
+      const hide = b.action === "hide";
+      if (hide && list.filter((x) => !x.hidden).length <= 1) throw new Error("Трябва да остане поне една видима колона");
+      if (!!c.hidden !== hide) {
+        if (hide) c.hidden = true; else delete c.hidden;
+        text = `${hide ? "Скрита" : "Показана"} колона в ${where}: „${c.name}“`;
+      }
     } else if (b.action === "move") {
       const i = list.findIndex((x) => x.id === b.id), j = i + (b.dir < 0 ? -1 : 1);
       if (i >= 0 && j >= 0 && j < list.length) {

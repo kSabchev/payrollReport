@@ -4,7 +4,7 @@
 // или на 2-ро, ако 1-во е неделя. Докато не потвърди, остатъкът продължава от предишния месец.
 const { fmt, parse, monthStart, daysBetween, round2 } = require("./util");
 const { data, saveData } = require("./data");
-const { columnForGroup } = require("./microinvest");
+const { columnForGroup, mappedColumns } = require("./microinvest");
 
 const sd = (st) => data.byStore[st.id];
 
@@ -154,6 +154,24 @@ function buildReport(from, to, sel) {
   });
 }
 
+// ---------------------------------------------------------------- Колони
+// Има ли данни в колоната (в който и да е магазин и ден). Такава колона не се изтрива, а се скрива:
+// иначе стойностите изчезват от отчетите, а миналите остатъци се преизчисляват без тях.
+// Приходи: ръчни стойности или продажби от Microinvest, които отиват в нея (групи, по подразбиране).
+function columnHasData(table, id) {
+  const has = (v) => v != null && !(Array.isArray(v) && !v.length);
+  if (table === "revenue") {
+    if (mappedColumns().includes(id)) return true;
+    return data.stores.some((st) => Object.values(sd(st).revenueManual).some((day) => has(day[id])));
+  }
+  return data.stores.some((st) => Object.values(sd(st).expenses).some((day) => has(day[id]))
+    || Object.values(sd(st).plan || {}).some((month) => month[id]));
+}
+
+// Колоните за страницата: с hasData (не се записва)
+const columnsView = (table) => (table === "revenue" ? data.revenueColumns : data.expenseColumns)
+  .map((c) => ({ ...c, hasData: columnHasData(table, c.id) }));
+
 // ---------------------------------------------------------------- План (заложени разходи)
 const isMonth = (s) => typeof s === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const prevMonth = (month) => { const [y, m] = month.split("-").map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`; };
@@ -176,7 +194,7 @@ function planFor(sel, from, to) {
 }
 
 module.exports = {
-  isMonth, prevMonth, planFor,
+  isMonth, prevMonth, planFor, columnHasData, columnsView,
   sd, storeParam, objectIdsOf, storeLabel, storesView,
   ensureFloat, recomputeFloat, refreshFloat, activeReset, floatsAll, balancesFor, buildReport,
 };

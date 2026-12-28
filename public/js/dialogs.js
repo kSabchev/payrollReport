@@ -130,7 +130,11 @@ function openColumn(table, id) {
     <div class="row"><input class="field" id="cname" value="${esc(col.name)}"></div>
     ${table === "expense" ? typeSelect(col.type || "") : ""}
     <div class="row"><button class="ghost" id="left">← Наляво</button><button class="ghost" id="right">Надясно →</button></div>
-    <div class="actions"><button class="danger" id="del">Изтрий колоната</button><button class="ghost" id="cancel">Отказ</button><button class="primary" id="ok">Запази</button></div>`, (root) => {
+    ${col.hidden ? `<p class="help">Колоната е скрита: не се показва в таблицата, но стойностите ѝ се броят в сумите, остатъка и отчетите.</p>`
+      : col.hasData ? `<p class="help">В колоната има данни, затова не може да се изтрие — само да се скрие. Стойностите ѝ ще продължат да се броят.</p>` : ""}
+    <div class="actions">${col.hidden ? `<button class="ghost" id="show">Покажи колоната</button>`
+      : `<button class="ghost" id="hide">Скрий колоната</button>${col.hasData ? "" : `<button class="danger" id="del">Изтрий колоната</button>`}`}
+      <button class="ghost" id="cancel">Отказ</button><button class="primary" id="ok">Запази</button></div>`, (root) => {
     const act = async (body) => { try { await api("/api/columns", { table, id, ...body }); await refreshMeta(); load(); return true; } catch (err) { alert(err.message); } };
     $("#cancel", root).onclick = closeDialog;
     $("#ok", root).onclick = async () => {
@@ -138,8 +142,11 @@ function openColumn(table, id) {
     };
     $("#left", root).onclick = () => act({ action: "move", dir: -1 });
     $("#right", root).onclick = () => act({ action: "move", dir: 1 });
-    $("#del", root).onclick = async () => {
-      if (!confirm(`Да изтрия ли колоната „${col.name}“? Въведените в нея стойности няма да се показват.`)) return;
+    const toggle = (action) => async () => { if (await act({ action })) closeDialog(); };
+    if ($("#show", root)) $("#show", root).onclick = toggle("show");
+    if ($("#hide", root)) $("#hide", root).onclick = toggle("hide");
+    if ($("#del", root)) $("#del", root).onclick = async () => {
+      if (!confirm(`Да изтрия ли колоната „${col.name}“? В нея няма въведени стойности.`)) return;
       if (await act({ action: "delete" })) closeDialog();
     };
   });

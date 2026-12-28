@@ -21,7 +21,7 @@ const impOptions = (c) => {
   const v = IMP.mapping[c.name];
   const o = (value, label) => `<option value="${esc(value)}" ${v === value ? "selected" : ""}>${esc(label)}</option>`;
   return (v == null ? `<option value="" selected disabled>— изберете —</option>` : "")
-    + expCols().map((x) => o(x.id, x.name)).join("")
+    + shownCols(expCols()).map((x) => o(x.id, x.name)).join("")
     + o("new", `Нова колона „${c.name}“`) + o("", "Не внасяй");
 };
 

@@ -128,7 +128,7 @@ document.addEventListener("click", async (e) => {
 function settingsView() {
   const s = S.meta.settings, cols = revCols();
   const opts = (sel, withInherit) => (withInherit ? `<option value="">— автоматично —</option>` : "") +
-    cols.map((c) => `<option value="${c.id}" ${sel === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    cols.filter((c) => !c.hidden || sel === c.id).map((c) => `<option value="${c.id}" ${sel === c.id ? "selected" : ""}>${esc(c.name)}${c.hidden ? " (скрита)" : ""}</option>`).join("");
   const groups = S.meta.groups || [];
   const level = (g) => Math.max(0, Math.floor(String(g.code || "").length / 3) - 1);
   return `<div class="settings">
@@ -154,9 +154,10 @@ function settingsView() {
 
     <h3>Колони</h3>
     <p class="help">Натиснете колона, за да я преименувате, преместите наляво или надясно, или изтриете. С „+ Колона“ се добавя нова.
-      Промените важат за всички магазини.</p>
-    <div class="row"><span class="muted" style="width:80px">Приходи</span><div class="collist">${revCols().map((c) => `<button data-colmenu="revenue|${c.id}">${esc(c.name)}</button>`).join("")}<button data-addcol="revenue">+ Колона</button></div></div>
-    <div class="row"><span class="muted" style="width:80px">Разходи</span><div class="collist">${expCols().map((c) => `<button data-colmenu="expense|${c.id}"
+      Промените важат за всички магазини. Колона с данни не може да се изтрие, а само да се скрие (с пунктир) —
+      стойностите ѝ продължават да се броят в сумите и остатъка, а в таблицата са в колона „Скрити“.</p>
+    <div class="row"><span class="muted" style="width:80px">Приходи</span><div class="collist">${revCols().map((c) => `<button data-colmenu="revenue|${c.id}"${c.hidden ? ` class="hiddencol" title="Скрита колона"` : ""}>${esc(c.name)}</button>`).join("")}<button data-addcol="revenue">+ Колона</button></div></div>
+    <div class="row"><span class="muted" style="width:80px">Разходи</span><div class="collist">${expCols().map((c) => `<button data-colmenu="expense|${c.id}"${c.hidden ? ` class="hiddencol"` : ""}
       title="${esc((S.meta.expenseTypes || {})[c.type] || "Некласифицирана — натиснете, за да зададете тип")}">${esc(c.name)}${c.type ? "" : ` <span class="untyped">?</span>`}</button>`).join("")}<button data-addcol="expense">+ Колона</button></div></div>
     ${expenseTypesHelp()}
 

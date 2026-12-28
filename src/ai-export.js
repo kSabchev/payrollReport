@@ -17,7 +17,7 @@ const { fmt, parse, round2 } = require("./util");
 const { data, EXPENSE_TYPES } = require("./data");
 const { logHistory } = require("./history");
 const { source, fromDb, loadCatalog, columnForGroup, syncRange, dbStatus } = require("./microinvest");
-const { storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = require("./stores");
+const { sd, storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = require("./stores");
 
 const FILE = "crazyphone_latest.json";
 const TOP_PERIOD = 30;   // най-продавани за целия период
@@ -142,7 +142,9 @@ function monthRows(days, sel, from, to) {
     const byType = Object.fromEntries(Object.values(BY_TYPE).map((k) => [k, 0]));
     for (const c of data.expenseColumns) byType[BY_TYPE[expenseType(c)]] += expenses[c.name];
     for (const k in byType) byType[k] = round2(byType[k]);
-    const plan = Object.fromEntries(Object.entries(plans[month]?.cols || {}).map(([id, v]) => [colName(data.expenseColumns, id), v]));
+    // само за съществуващите колони (и скритите); стойностите на изтрити колони — в предупреждение
+    const plan = Object.fromEntries(Object.entries(plans[month]?.cols || {})
+      .filter(([id]) => data.expenseColumns.some((c) => c.id === id)).map(([id, v]) => [colName(data.expenseColumns, id), v]));
     const last = ds.findLast((d) => d.balance != null);
     return {
       month, days: ds.length, complete: ds.length === new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate(),
@@ -247,6 +249,19 @@ function reconcile(stores, allMonths, from, to, warnings) {
   return { ok: checks.every((c) => c.ok), checks };
 }
 
+// Заложени разходи за изтрити колони (останали отпреди забраната за изтриване на колони с данни)
+function orphanPlans(from, to) {
+  const ids = new Set(data.expenseColumns.map((c) => c.id)), out = [];
+  for (const st of data.stores) {
+    for (const [month, cols] of Object.entries(sd(st).plan || {})) {
+      if (month < from.slice(0, 7) || month > to.slice(0, 7)) continue;
+      const amount = round2(Object.entries(cols).filter(([id]) => !ids.has(id)).reduce((a, [, v]) => a + (v || 0), 0));
+      if (amount) out.push({ month, store: st.name, amount });
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- Отчетът
 async function buildAiReport(user = null, now = new Date()) {
   const { from, to } = exportPeriod(now);
@@ -280,6 +295,11 @@ async function buildAiReport(user = null, now = new Date()) {
     allStores = { months: monthRows(days, sel, from, to), topItems: { period: await topItems(sel, from, to, TOP_PERIOD, user, warnings) } };
   }
   const reconciliation = reconcile(stores, allStores?.months, from, to, warnings);
+  const orphanPlan = orphanPlans(from, to);
+  if (orphanPlan.length) {
+    warnings.push(`Заложени разходи за колони, които вече ги няма (не са включени в budget): `
+      + orphanPlan.map((x) => `${x.month} ${x.store}: ${x.amount}`).join("; ") + ".");
+  }
   const unclassified = data.expenseColumns.filter((c) => expenseType(c) === "unclassified").map((c) => c.name);
   if (unclassified.length) warnings.push(`Колони с разходи без тип (некласифицирани): ${unclassified.join(", ")} — задайте тип в Настройки → Колони.`);
   if (stats.transfers.length) {
@@ -307,14 +327,15 @@ async function buildAiReport(user = null, now = new Date()) {
       note: "Продажбите се пазят по дни; последните 3 дни се изтеглят наново при всяко обновяване. Подробно за всеки магазин: stores[].freshness.",
     },
     meaning: MEANING,
-    expenseColumnTypes: data.expenseColumns.map((c) => ({ id: c.id, name: c.name, type: expenseType(c), label: EXPENSE_TYPES[c.type] || "Некласифицирана" })),
+    expenseColumnTypes: data.expenseColumns.map((c) => ({ id: c.id, name: c.name, type: expenseType(c), label: EXPENSE_TYPES[c.type] || "Некласифицирана",
+      ...(c.hidden ? { hidden: true } : {}) })),
     expenseColumnTypesNote: "Типът е зададен от собственика за всяка колона: resale — покупка за препродажба, operating — оперативен разход, "
       + "other — друг разход, unclassified — още не е зададен. Сумите по тип са в months[].expenses.byType.",
     privacy: "Без клиенти, потребители, пароли и сесии. Телефони, имейли, ЕГН, IBAN и номера на карти в описанията са заменени с [..]."
       + (stats.hidden ? ` Скрити: ${stats.hidden}.` : ""),
     reconciliation,
     fields: {
-      "stores[].months[]": "по месеци: revenue, expenses (byColumn и byType — по типа на колоната от expenseColumnTypes), salesMinusRecordedExpenses, budget (заложени разходи), cashFloatRemainingAtEnd — вижте meaning",
+      "stores[].months[]": "по месеци (включително скритите колони, hidden в expenseColumnTypes): revenue, expenses (byColumn и byType — по типа на колоната от expenseColumnTypes), salesMinusRecordedExpenses, budget (заложени разходи), cashFloatRemainingAtEnd — вижте meaning",
       "stores[].days[]": "по дни: revenue.byColumn, expenses.byColumn, expenses.items (описанията от списъците, напр. „Разни“), cashFloatRemaining",
       "stores[].days[].revenue.fromMicroinvest": "false = продажбите за деня не са изтеглени (приходите са 0 или въведени ръчно); липсва, когато са изтеглени",
       "stores[].days[].revenue.manuallyEdited": "колоните с ръчно въведени приходи вместо тези от Microinvest (само ако има)",
