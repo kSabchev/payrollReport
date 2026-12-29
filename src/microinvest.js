@@ -105,6 +105,7 @@ function startConnectionChecks() {
 // Драйверът праща Date в UTC, затова денят се създава в UTC и се чете обратно в UTC.
 const toSqlDate = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); };
 const fromSqlDate = (d) => d.toISOString().slice(0, 10);
+const shiftDate = (s, n) => { const d = toSqlDate(s); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 // Общи условия: вид операция, период (дати като "YYYY-MM-DD"), обекти (null = всички)
 function salesFilter(from, to, objectIds = null) {
@@ -165,14 +166,17 @@ const sqlSource = {
 
   // ---- AI отчет v2 (артикули). Само SELECT; видовете операции и периодите са фиксирани в кода.
   // Продажби (вид 2) по период ("month" = "YYYY-MM", "day" = "YYYY-MM-DD"), обект и артикул:
-  // [{ period, objectId, goodId, qtty, amount, cost, freeQtty, noCostQtty }]
+  // [{ period, objectId, goodId, qtty, amount, cost, freeQtty, noCostQtty, zeroCost, paidNoCostQtty }]
+  // free = на цена 0 (подаръци или изписване); paid = с положителна продажна цена
   productSales(from, to, by) {
     const p = PERIOD[by];
     if (!p) throw new Error(`Непознат период: ${by}`);
     return query(`SELECT ${p} AS period, o.ObjectID AS objectId, o.GoodID AS goodId, SUM(o.Qtty) AS qtty,
         SUM(${AMOUNT}) AS amount, SUM(${COST}) AS cost,
         SUM(CASE WHEN o.PriceOut = 0 THEN o.Qtty ELSE 0 END) AS freeQtty,
-        SUM(CASE WHEN o.PriceIn = 0 THEN o.Qtty ELSE 0 END) AS noCostQtty
+        SUM(CASE WHEN o.PriceIn = 0 THEN o.Qtty ELSE 0 END) AS noCostQtty,
+        SUM(CASE WHEN o.PriceOut = 0 THEN ${COST} ELSE 0 END) AS zeroCost,
+        SUM(CASE WHEN o.PriceOut <> 0 AND o.PriceIn = 0 THEN o.Qtty ELSE 0 END) AS paidNoCostQtty
       FROM Operations o
       WHERE o.OperType = 2 AND ${RANGE}
       GROUP BY ${p}, o.ObjectID, o.GoodID`, rangeParams(from, to));
@@ -186,6 +190,43 @@ const sqlSource = {
       FROM Operations o
       WHERE o.OperType IN (1, 7, 8, 34) AND ${RANGE}
       GROUP BY ${p}, o.OperType, o.ObjectID, o.GoodID, o.PartnerID`, rangeParams(from, to));
+  },
+
+  // По артикул за цялата история до @to: последна продажба (и с положителна цена), продажби с положителна
+  // цена за 30/90/365 дни, на цена 0 и връщания за 365 дни, последна доставка (дата и доставна цена)
+  productStats(to) {
+    const params = { ...rangeParams(to, to), d30: [sql.Date, toSqlDate(shiftDate(to, -29))], d90: [sql.Date, toSqlDate(shiftDate(to, -89))],
+      d365: [sql.Date, toSqlDate(shiftDate(to, -364))] };
+    const paid = "o.OperType = 2 AND o.PriceOut <> 0";
+    return query(`SELECT s.goodId, s.lastSale, s.lastPaidSale, s.paid30, s.paid90, s.paid365, s.zero365, s.zeroCost365,
+        s.returned365, s.returnedAmount365, s.lastPurchase, lp.price AS lastPurchasePrice
+      FROM (SELECT o.GoodID AS goodId,
+          MAX(CASE WHEN o.OperType = 2 THEN o.[Date] END) AS lastSale,
+          MAX(CASE WHEN ${paid} THEN o.[Date] END) AS lastPaidSale,
+          SUM(CASE WHEN ${paid} AND o.[Date] >= @d30 THEN o.Qtty ELSE 0 END) AS paid30,
+          SUM(CASE WHEN ${paid} AND o.[Date] >= @d90 THEN o.Qtty ELSE 0 END) AS paid90,
+          SUM(CASE WHEN ${paid} AND o.[Date] >= @d365 THEN o.Qtty ELSE 0 END) AS paid365,
+          SUM(CASE WHEN o.OperType = 2 AND o.PriceOut = 0 AND o.[Date] >= @d365 THEN o.Qtty ELSE 0 END) AS zero365,
+          SUM(CASE WHEN o.OperType = 2 AND o.PriceOut = 0 AND o.[Date] >= @d365 THEN ${COST} ELSE 0 END) AS zeroCost365,
+          SUM(CASE WHEN o.OperType = 34 AND o.[Date] >= @d365 THEN o.Qtty ELSE 0 END) AS returned365,
+          SUM(CASE WHEN o.OperType = 34 AND o.[Date] >= @d365 THEN ${AMOUNT} ELSE 0 END) AS returnedAmount365,
+          MAX(CASE WHEN o.OperType = 1 THEN o.[Date] END) AS lastPurchase
+        FROM Operations o
+        WHERE o.OperType IN (1, 2, 34) AND o.[Date] < DATEADD(day, 1, @to)
+        GROUP BY o.GoodID) s
+      LEFT JOIN (SELECT x.GoodID, x.price FROM (SELECT o.GoodID, o.PriceIn + CASE WHEN @vat = 1 THEN o.VATIn ELSE 0 END AS price,
+          ROW_NUMBER() OVER (PARTITION BY o.GoodID ORDER BY o.[Date] DESC, o.ID DESC) AS rn
+        FROM Operations o WHERE o.OperType = 1 AND o.[Date] < DATEADD(day, 1, @to)) x WHERE x.rn = 1) lp ON lp.GoodID = s.goodId`, params)
+      .then((rows) => rows.map((r) => ({ ...r, lastSale: r.lastSale && fromSqlDate(r.lastSale), lastPaidSale: r.lastPaidSale && fromSqlDate(r.lastPaidSale),
+        lastPurchase: r.lastPurchase && fromSqlDate(r.lastPurchase) })));
+  },
+
+  // Възможни дублирани редове: еднакъв вид, документ, обект, артикул, количество, цени и дата
+  possibleDuplicates(from, to) {
+    return query(`SELECT d.operType, COUNT(*) AS dupGroups, SUM(d.cnt) AS dupLines FROM (
+        SELECT o.OperType AS operType, COUNT(*) AS cnt FROM Operations o WHERE ${RANGE}
+        GROUP BY o.OperType, o.Acct, o.ObjectID, o.GoodID, o.Qtty, o.PriceIn, o.PriceOut, o.[Date] HAVING COUNT(*) > 1) d
+      GROUP BY d.operType`, rangeParams(from, to));
   },
 
   // Брой документи по месец и вид операция: [{ period, operType, docs, lines }]

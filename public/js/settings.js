@@ -66,11 +66,40 @@ function aiExportSettings() {
       кратката версия (по-малко токени): <strong>${esc(x.summaryFile)}</strong>${x.summaryBytes ? ` (${kb(x.summaryBytes)})` : ""}.
       ${when ? `Последно обновен: ${esc(when)}` : "Още не е създаден."}
       <span class="muted">Папката, часът и броят месеци се сменят в .env (AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS).</span></p>
-    ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}</p>` : ""}
+    ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}. Остават последните успешни файлове; това пише и в crazyphone_status.json.</p>` : ""}
+    ${correctionsBlock(x.corrections)}
     ${!x.error && x.microinvestOk === false ? `<p class="err">При последното обновяване продажбите не бяха изтеглени от Microinvest — във файла са запазените${x.lastFetch ? ` (от ${esc(new Date(x.lastFetch).toLocaleString("bg-BG"))})` : ""}.</p>` : ""}
     <div class="actions" style="justify-content:flex-start;margin-top:0"><button class="ghost" data-aiexport ${x.running ? "disabled" : ""}>Обнови AI отчет</button>
       <span id="aiExportMsg" class="muted">${x.running ? "Обновява се…" : ""}</span></div>`;
 }
+
+// Корекции в Microinvest на вече изтеглени продажби — показват се и се прилагат само с потвърждение
+function correctionsBlock(c) {
+  if (!c?.count) return "";
+  const money = (v) => v.toLocaleString("bg-BG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rows = c.list.map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.columnName)}${r.group ? ` <span class="muted">(${esc(r.group)})</span>` : ""}</td>
+    <td class="num">${money(r.old)}</td><td class="num">${money(r.new)}</td><td class="num">${money(r.diff)}</td>
+    <td>${r.manualValueKept ? "ръчна стойност — остава" : ""}</td></tr>`).join("");
+  return `<p class="err">Microinvest е променил вече изтеглени продажби: ${c.count} ${c.count === 1 ? "ред" : "реда"} в ${c.days} ${c.days === 1 ? "ден" : "дни"},
+      общо ${money(c.total)}. В приложението са още старите стойности.</p>
+    <details><summary>Разликите</summary><div class="tablewrap" style="max-height:320px;min-height:0">
+      <table><thead><tr><th>Ден</th><th>Колона (група)</th><th>Сега</th><th>В Microinvest</th><th>Разлика</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      ${c.truncated ? `<p class="muted">Показани са първите ${c.list.length}.</p>` : ""}</div></details>
+    <div class="actions" style="justify-content:flex-start;margin-top:6px"><button class="ghost" data-applycorrections>Приеми корекциите</button></div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("[data-applycorrections]")) return;
+  const c = S.meta.aiExport?.corrections;
+  if (!confirm(`Да запиша ли продажбите от Microinvest за ${c?.days} дни (разлика ${c?.total})? Преди това се прави резервно копие. `
+    + "Ръчно въведените приходи, разходите и бюджетите не се променят.")) return;
+  try {
+    const r = await api("/api/sales-corrections/apply", {});
+    S.meta.aiExport = r.aiExport;
+    render(); load();
+    aiExportNote("Корекциите са записани. Обновете AI отчета, за да влязат и в него.");
+  } catch (err) { alert(err.message); }
+});
 
 // Резултатът: до бутона в Настройки, иначе (бутонът над таблицата) — в известие долу
 function aiExportNote(text, isErr) {

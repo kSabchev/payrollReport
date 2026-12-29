@@ -33,15 +33,19 @@ const tables = () => {
   for (const s of ["registries", "inventory", "salesByProduct", "purchases", "inventoryMovements"]) {
     for (const [k, v] of Object.entries(r[s])) out[`${s}.${k}`] = v;
   }
+  out.productStats = r.productStats;
+  out.salesCorrections = r.salesCorrections;
   return out;
 };
 const col = (t, name) => { const i = t.cols.indexOf(name); assert.ok(i >= 0, name); return (row) => row[i]; };
 const sum = (rows, f) => Math.round(rows.reduce((a, x) => a + (f(x) || 0), 0) * 100) / 100;
 
 test("v2: версия, източници, обхват и проверки", () => {
-  assert.equal(r.schemaVersion, "2.0");
+  assert.equal(r.schemaVersion, "2.1");
+  assert.match(r.snapshotId, /^\d{8}T\d{6}Z-[0-9a-f]{6}$/);
   assert.equal(r.validationStatus.status, "ok", JSON.stringify(r.validationStatus));
-  for (const c of ["salesByProductEqualsApp", "registryComplete", "operationTypesKnown", "storesSumEqualsTotal"]) {
+  for (const c of ["salesByProductEqualsSalesByGroup", "registryComplete", "operationTypesKnown", "storesSumEqualsTotal", "salesCorrections",
+    "completePeriod", "expensesByColumnEqualTotal"]) {
     assert.ok(r.validationStatus.checks.find((x) => x.check === c)?.ok, c);
   }
   assert.equal(r.dataSources[0].access, "само четене");
@@ -56,7 +60,7 @@ test("таблици: редовете отговарят на колоните,
     assert.ok(Array.isArray(t.cols) && Array.isArray(t.rows), name);
     for (const row of t.rows) assert.equal(row.length, t.cols.length, name);
   }
-  assert.match(text, /"cols": \["month","obj","product","qty","revenue","cost","giftQty","qtyWithoutCost"\]/);
+  assert.match(text, /"cols": \["month","obj","product","qty","revenue","cost","giftQty","qtyWithoutCost","zeroCost","paidQtyWithoutCost"\]/);
   assert.match(text, /\n {4}\["\d{4}-\d{2}",\d+,\d+,/);
 });
 
@@ -129,83 +133,168 @@ test("доставки, трансфери, връщания, документи
   }
 });
 
-// ---- В същия процес: грешки при четене от Microinvest
-test("грешка при данните по артикули: отчетът пак се прави, с грешката и статус warnings; разминаване се хваща", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "payroll-ai2-"));
-  fs.copyFileSync(path.join(ROOT, "data-demo.json"), path.join(dir, "data-demo.json"));
-  Object.assign(process.env, { MOCK: "1", DATA_DIR: dir, AI_EXPORT_DIR: "", AI_EXPORT_MONTHS: "1",
-    MI_SQL_DATABASE: "", MI_SQL_USER: "", MI_SQL_PASSWORD: "" });
-  const { buildAiReport } = require("../src/ai-export");
-  const { source } = require("../src/microinvest");
+// ---- В същия процес: грешки, разминавания и корекции в Microinvest
+const inproc = () => {
+  if (!inproc.m) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "payroll-ai2-"));
+    fs.copyFileSync(path.join(ROOT, "data-demo.json"), path.join(dir, "data-demo.json"));
+    Object.assign(process.env, { MOCK: "1", DATA_DIR: dir, AI_EXPORT_DIR: "ai", AI_EXPORT_MONTHS: "1",
+      MI_SQL_DATABASE: "", MI_SQL_USER: "", MI_SQL_PASSWORD: "" });
+    inproc.m = { dir, ai: path.join(dir, "ai"), ...require("../src/ai-export"), ...require("../src/microinvest"), ...require("../src/data"),
+      ...require("../src/sales-corrections"), ...require("../src/history") };
+  }
+  return inproc.m;
+};
+const readAi = (m, f) => JSON.parse(fs.readFileSync(path.join(m.ai, f), "utf8"));
 
-  const goods = source.goods;
-  source.goods = async () => { throw new Error("The SELECT permission was denied on the object 'Store'"); };
+test("грешка при четене от Microinvest: последните валидни файлове остават, статусът казва, че опитът не е успял", async () => {
+  const m = inproc();
+  assert.equal((await m.generate()).error, null);
+  const before = readAi(m, "crazyphone_latest.json"), sum = readAi(m, "crazyphone_summary.json"), st0 = readAi(m, "crazyphone_status.json");
+  assert.equal(sum.snapshotId, before.snapshotId);
+  assert.equal(st0.snapshotId, before.snapshotId);
+  assert.equal(st0.lastAttemptOk, true);
+  assert.equal(st0.stale, false);
+
+  const goods = m.source.goods;
+  m.source.goods = async () => { throw new Error("The SELECT permission was denied on the object 'Store'"); };
   try {
-    const rep = await buildAiReport();
-    assert.equal(rep.validationStatus.status, "warnings");
-    assert.ok(rep.validationStatus.failedChecks.includes("productData"));
-    assert.match(rep.dataSources[0].error, /permission/);
-    assert.ok(rep.warnings.some((w) => /по артикули не са изтеглени/.test(w)));
-    assert.ok(!("salesByProduct" in rep));
-    assert.ok(rep.stores.length, "старите секции ги има");
-  } finally { source.goods = goods; }
+    await assert.rejects(m.buildAiReport(), /permission/);
+    const st = await m.generate();
+    assert.match(st.error, /permission/);
+  } finally { m.source.goods = goods; }
+  // файловете са същите (същата снимка), статусът — неуспешен опит
+  assert.equal(readAi(m, "crazyphone_latest.json").snapshotId, before.snapshotId);
+  assert.equal(readAi(m, "crazyphone_summary.json").snapshotId, before.snapshotId);
+  const st = readAi(m, "crazyphone_status.json");
+  assert.equal(st.lastAttemptOk, false);
+  assert.match(st.lastAttemptError, /permission/);
+  assert.equal(st.stale, true);
+  assert.equal(st.snapshotId, before.snapshotId, "последната валидна снимка");
+  assert.ok(st.lastSuccessAt);
+});
 
-  const sales = source.productSales;
-  source.productSales = async (from, to, by) => {
+test("разминаване между продажбите по артикули и по групи се хваща (без голям допуск)", async () => {
+  const m = inproc();
+  const sales = m.source.productSales;
+  m.source.productSales = async (from, to, by) => {
     const rows = await sales(from, to, by);
     const i = rows.findIndex((x) => by === "month" && x.period === to.slice(0, 7)); // текущият месец
-    return rows.map((x, j) => (j === i ? { ...x, amount: x.amount + 5 } : x));
+    return rows.map((x, j) => (j === i ? { ...x, amount: x.amount + 0.05 } : x));
   };
   try {
-    const rep = await buildAiReport();
-    const c = rep.validationStatus.checks.find((x) => x.check === "salesByProductEqualsApp");
+    const rep = await m.buildAiReport();
+    const c = rep.validationStatus.checks.find((x) => x.check === "salesByProductEqualsSalesByGroup");
     assert.equal(c.ok, false);
-    assert.equal(c.diffs[0].diff, 5);
+    assert.equal(c.diffs[0].diff, 0.05);
     assert.equal(rep.validationStatus.status, "warnings");
-  } finally { source.productSales = sales; }
+  } finally { m.source.productSales = sales; }
+});
+
+test("корекции в Microinvest: откриват се, не се записват сами; прилагат се с потвърждение и запис в историята", async () => {
+  const m = inproc();
+  const d = new Date(); d.setDate(d.getDate() - 10);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  await m.buildAiReport(); // кешът е попълнен
+  const [obj, groups] = Object.entries(m.data.cache[day].byObject)[0];
+  const gid = Object.keys(groups)[0], real = groups[gid];
+  groups[gid] = real + 10; // „старата“ стойност в приложението
+  const rep = await m.buildAiReport();
+  assert.equal(m.data.cache[day].byObject[obj][gid], real + 10, "не се записва автоматично");
+  const c = rep.validationStatus.checks.find((x) => x.check === "salesCorrections");
+  assert.equal(c.ok, false);
+  const C = Object.fromEntries(rep.salesCorrections.cols.map((x, i) => [x, i]));
+  assert.equal(rep.salesCorrections.rows.length, 1);
+  const row = rep.salesCorrections.rows[0];
+  assert.equal(row[C.date], day);
+  assert.equal(row[C.old], Math.round((real + 10) * 100) / 100);
+  assert.equal(row[C.new], real);
+  assert.equal(row[C.diff], -10);
+  assert.ok(row[C.detectedAt]);
+  // прилагане: кешът се оправя, записва се в историята
+  const st = await m.applyCorrections(null);
+  assert.equal(st.count, 0);
+  assert.equal(m.data.cache[day].byObject[obj][gid], real);
+  const h = m.readHistory(day, new Date().toISOString().slice(0, 10), "change").entries.find((e) => e.action === "sales-corrections");
+  assert.ok(h, "в историята");
+  assert.equal(h.corrections[0].diff, -10);
+  assert.equal((await m.buildAiReport()).salesCorrections.count, 0);
+  await assert.rejects(m.applyCorrections(null), /Няма открити корекции/);
 });
 
 // ---- Кратката версия (crazyphone_summary.json)
-test("кратка версия: записва се до пълния файл; всички артикули, месеците = пълния отчет", () => {
+test("кратка версия: същата снимка; всички артикули без повторение; сверката с пълния файл съвпада", () => {
   const file = path.join(srv.dir, "ai", "crazyphone_summary.json");
-  assert.ok(fs.existsSync(file));
-  const s = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.equal(s.schemaVersion, "2.0");
-  assert.equal(s.generatedAt, r.generatedAt);
-  assert.ok(Buffer.byteLength(fs.readFileSync(file)) < text.length / 2, "по-малък от половината");
-  // всички артикули: продаваните + непродаваните = справочника
-  const ids = [...s.products.rows, ...s.unsoldProducts.rows].map((x) => x[0]).sort((a, b) => a - b);
-  assert.deepEqual(ids, r.registries.products.rows.map((x) => x[0]).sort((a, b) => a - b));
-  assert.equal(s.totals.products, ids.length);
-  // подредени по оборот; услугите са без себестойност и марж
+  const raw = fs.readFileSync(file, "utf8"), s = JSON.parse(raw);
+  assert.equal(s.schemaVersion, "2.1");
+  assert.equal(s.snapshotId, r.snapshotId);
+  assert.ok(!/\n /.test(raw), "без отстъпи");
+  assert.ok(Buffer.byteLength(raw) < text.length / 2, "по-малък от половината");
+  const ids = [...s.products.rows, ...s.unsoldProducts.rows].map((x) => x[0]);
+  assert.equal(new Set(ids).size, ids.length, "без повторение");
+  assert.deepEqual([...ids].sort((a, b) => a - b), r.registries.products.rows.map((x) => x[0]).sort((a, b) => a - b));
+  for (const x of s.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
+  for (const x of s.reconciliation.rows) assert.ok(x[1], JSON.stringify(x));
+});
+
+test("кратка версия: платени и нулеви продажби, себестойност, флагове", () => {
+  const s = JSON.parse(fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_summary.json"), "utf8"));
   const P = Object.fromEntries(s.products.cols.map((c, i) => [c, i]));
   const rev = s.products.rows.map((x) => x[P.revenue]);
   assert.deepEqual(rev, [...rev].sort((a, b) => b - a));
-  for (const x of s.products.rows.filter((x) => x[P.kind] === "service")) { assert.equal(x[P.cost], null); assert.equal(x[P.marginPct], null); }
-  // протекторът е без доставна цена: марж null, флаг noCost
+  for (const x of s.products.rows.filter((x) => x[P.kind] === "service")) {
+    for (const f of ["stockStore", "stockValue", "paidCost", "marginPct", "daysOfCover"]) assert.equal(x[P[f]], null, f);
+  }
+  // кабелът (демо): част от продажбите са на цена 0 — отделно, с тяхната себестойност
+  const cable = s.products.rows.find((x) => x[0] === 6);
+  assert.ok(cable[P.zeroQty] > 0 && cable[P.paidQty] > 0 && cable[P.zeroCost] > 0);
+  const M = Object.fromEntries(r.salesByProduct.monthly.cols.map((c, i) => [c, i]));
+  const rows6 = r.salesByProduct.monthly.rows.filter((x) => x[M.product] === 6);
+  assert.equal(cable[P.paidQty] + cable[P.zeroQty], rows6.reduce((a, x) => a + x[M.qty], 0));
+  // протекторът (демо): без доставна цена — марж null, флаг и ред в costIssues
   const p5 = s.products.rows.find((x) => x[0] === 5);
   assert.equal(p5[P.marginPct], null);
-  assert.match(p5[P.flags], /noCost/);
-  // месеците: оборотът = приходите в приложението; брутният марж = оборот от стоки − себестойност
-  const M = Object.fromEntries(s.months.cols.map((c, i) => [c, i]));
-  for (const m of r.allStores.months) {
-    const x = s.months.rows.find((y) => y[M.month] === m.month);
-    assert.ok(Math.abs(x[M.revenue] - m.revenue.total) < 0.5, m.month);
-    assert.ok(Math.abs(x[M.grossMargin] - (x[M.goodsRevenue] - x[M.cost])) < 0.02);
-  }
-  assert.ok(s.previousMonths.rows.length && s.previousMonths.rows.every((x) => x[0] < r.period.from.slice(0, 7)));
-  // групите и доставчиците — сумите за периода
-  const G = Object.fromEntries(s.groups.cols.map((c, i) => [c, i]));
-  assert.ok(Math.abs(s.groups.rows.reduce((a, x) => a + x[G.revenue], 0) - s.months.rows.reduce((a, x) => a + x[M.revenue], 0)) < 0.5);
-  const pur = r.purchases.byProduct;
-  const V = Object.fromEntries(s.suppliers.cols.map((c, i) => [c, i]));
-  assert.ok(Math.abs(s.suppliers.rows.reduce((a, x) => a + x[V.value], 0) - pur.rows.reduce((a, x) => a + x[pur.cols.indexOf("value")], 0)) < 0.5);
+  assert.match(p5[P.flags], /costIncomplete/);
+  const CI = Object.fromEntries(s.costIssues.cols.map((c, i) => [c, i]));
+  const ci = s.costIssues.rows.find((x) => x[CI.product] === 5);
+  assert.equal(ci[CI.issue], "missing");
+  assert.equal(ci[CI.costCoveragePct], 0);
+  // търсенето — по платените продажби за 30/90/365 дни, с последна платена продажба
+  assert.ok(s.products.rows.filter((x) => x[P.kind] === "goods").every((x) => x[P.lastPaidSaleDate] && x[P.paidQty365d] >= x[P.paidQty90d]));
+  // minMax — само артикулите със зададени стойности (демо: телефоните)
+  assert.deepEqual(s.minMax.rows.map((x) => x[0]).sort(), [1, 2, 3]);
+  // връщанията — отделно
+  assert.ok(s.returns.rows.some((x) => x[0] === 7));
+  // наличност: магазин + склад = общата; стойността = пълния файл
+  const T = Object.fromEntries(r.inventory.totals.cols.map((c, i) => [c, i]));
+  const goodsValue = r.inventory.totals.rows.filter((x) => x[T.kind] === "goods").reduce((a, x) => a + x[T.costValue], 0);
+  assert.ok(Math.abs(s.totals.physicalStockCostValue - goodsValue) < 0.01);
 });
 
-test("кратка версия без данни по артикули: само месеците, с бележка", () => {
-  const { buildSummary } = require("../src/ai-summary");
-  const { salesByProduct, registries, ...rest } = r;
-  const s = buildSummary(rest);
-  assert.equal(s.months.length, r.allStores.months.length);
-  assert.match(s.note, /липсват/);
+test("кратка версия: финанси — направления, бюджет, остатъци, оборотни пари, последните 30 дни", () => {
+  const s = JSON.parse(fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_summary.json"), "utf8"));
+  const f = s.finance, FM = Object.fromEntries(f.months.cols.map((c, i) => [c, i]));
+  // приходите по направления = пълния файл (stores[].months[].revenue)
+  for (const st of r.stores) {
+    for (const m of st.months) {
+      const x = f.months.rows.find((y) => y[FM.store] === st.id && y[FM.month] === m.month);
+      assert.equal(x[FM.revenue], m.revenue.total);
+      assert.equal(x[FM.expenses], m.expenses.total);
+      assert.equal(x[FM.status], m.complete ? "closed" : "open");
+    }
+  }
+  assert.deepEqual(f.revenueColumns.rows.map((x) => x[0]).sort(), ["goods", "phones", "prima", "service"]);
+  // бюджет: остатък = заложено − изразходвано (не по-малко от 0), превишение = обратното
+  const E = Object.fromEntries(f.expensesByColumn.cols.map((c, i) => [c, i]));
+  for (const x of f.expensesByColumn.rows.filter((y) => y[E.budget] != null)) {
+    assert.equal(x[E.remaining], Math.max(Math.round((x[E.budget] - x[E.spent]) * 100) / 100, 0));
+    assert.equal(x[E.overBudget], Math.max(Math.round((x[E.spent] - x[E.budget]) * 100) / 100, 0));
+  }
+  // недостигът — само за текущия месец
+  for (const x of f.months.rows) if (x[FM.status] === "closed") assert.equal(x[FM.potentialShortfall], null);
+  // по дни: последните 30 дни
+  const days = new Set(f.daily.rows.map((x) => x[1]));
+  assert.ok(days.size === 30 || days.size === 29, String(days.size));
+  assert.match(s.notes.finance.cashFloat, /НЕ са касова/);
+  assert.match(s.notes.stockType, /не е налична/);
 });
