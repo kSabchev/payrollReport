@@ -150,14 +150,13 @@ const readAi = (m, f) => JSON.parse(fs.readFileSync(path.join(m.ai, f), "utf8"))
 test("грешка при четене от Microinvest: последните валидни файлове остават, статусът казва, че опитът не е успял", async () => {
   const m = inproc();
   assert.equal((await m.generate()).error, null);
-  const before = readAi(m, "crazyphone_latest.json"), sum = readAi(m, "crazyphone_summary.json"), st0 = readAi(m, "crazyphone_status.json");
-  assert.equal(sum.snapshotId, before.snapshotId);
+  const before = readAi(m, "crazyphone_latest.json"), st0 = readAi(m, "crazyphone_status.json");
   assert.equal(st0.snapshotId, before.snapshotId);
   assert.equal(st0.lastAttemptOk, true);
   assert.equal(st0.stale, false);
   // по статуса се проверява и дали файлът е синхронизиран докрай: snapshotId, размер, sha256
   assert.equal(st0.state, readAi(m, "crazyphone_finance.json").reportState);
-  for (const [k, f] of [["latest", "crazyphone_latest.json"], ["summary", "crazyphone_summary.json"],
+  for (const [k, f] of [["latest", "crazyphone_latest.json"],
     ["finance", "crazyphone_finance.json"], ["products", "crazyphone_products.json"]]) {
     assert.equal(readAi(m, f).snapshotId, before.snapshotId, f);
     const buf = fs.readFileSync(path.join(m.ai, f));
@@ -175,7 +174,6 @@ test("грешка при четене от Microinvest: последните в
   } finally { m.source.goods = goods; }
   // файловете са същите (същата снимка), статусът — неуспешен опит
   assert.equal(readAi(m, "crazyphone_latest.json").snapshotId, before.snapshotId);
-  assert.equal(readAi(m, "crazyphone_summary.json").snapshotId, before.snapshotId);
   const st = readAi(m, "crazyphone_status.json");
   assert.equal(st.lastAttemptOk, false);
   assert.equal(st.state, "last-attempt-failed");
@@ -238,7 +236,7 @@ test("корекции в Microinvest: откриват се, не се запи
   // отчетът е валиден, но с неприети корекции — различно състояние от „ok“, във всеки файл и в статуса
   assert.equal(rep.reportState, "ok-pending-corrections");
   assert.equal((await m.generate()).error, null);
-  for (const f of ["crazyphone_finance.json", "crazyphone_products.json", "crazyphone_latest.json", "crazyphone_summary.json"]) {
+  for (const f of ["crazyphone_finance.json", "crazyphone_products.json", "crazyphone_latest.json"]) {
     assert.equal(readAi(m, f).reportState, "ok-pending-corrections", f);
   }
   assert.equal(readAi(m, "crazyphone_status.json").state, "ok-pending-corrections");
@@ -275,23 +273,39 @@ test("корекции в Microinvest: откриват се, не се запи
   assert.ok(fs.readdirSync(path.join(m.dir, "backups")).some((f) => /before-restore-sales-cache/.test(f)));
 });
 
-// ---- Кратката версия (crazyphone_summary.json)
-test("кратка версия: същата снимка; всички артикули без повторение; сверката с пълния файл съвпада", () => {
-  const file = path.join(srv.dir, "ai", "crazyphone_summary.json");
-  const raw = fs.readFileSync(file, "utf8"), s = JSON.parse(raw);
+// ---- Обобщението (ai-summary.js) — вече не се записва; от него се строят finance и products
+// Обобщението в процеса (демо): пресен пълен отчет и финансите от същите данни
+async function inprocSummary() {
+  const m = inproc();
+  assert.equal((await m.generate()).error, null);
+  const rep = readAi(m, "crazyphone_latest.json");
+  return require("../src/ai-summary").buildSummary(rep, require("../src/ai-finance").buildFinance(rep.period, m.redact, new Date(), []));
+}
+
+test("products: същата снимка, без отстъпи, по-малък от пълния; проверките минават", () => {
+  const raw = fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_products.json"), "utf8"), s = JSON.parse(raw);
   assert.equal(s.schemaVersion, "2.1");
   assert.equal(s.snapshotId, r.snapshotId);
   assert.ok(!/\n /.test(raw), "без отстъпи");
   assert.ok(Buffer.byteLength(raw) < text.length / 2, "по-малък от половината");
-  const ids = [...s.products.rows, ...s.unsoldProducts.rows].map((x) => x[0]);
-  assert.equal(new Set(ids).size, ids.length, "без повторение");
-  assert.deepEqual([...ids].sort((a, b) => a - b), r.registries.products.rows.map((x) => x[0]).sort((a, b) => a - b));
-  for (const x of s.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
-  for (const x of s.reconciliation.rows) assert.ok(x[1], JSON.stringify(x));
+  const [fin] = readOut("crazyphone_finance.json");
+  for (const x of fin.reconciliation.rows) assert.ok(x[1], JSON.stringify(x));
 });
 
-test("кратка версия: платени и нулеви продажби, себестойност, флагове", () => {
-  const s = JSON.parse(fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_summary.json"), "utf8"));
+test("кратката версия (crazyphone_summary.json) вече не се записва, а старият файл се изтрива", async () => {
+  assert.ok(!fs.existsSync(path.join(srv.dir, "ai", "crazyphone_summary.json")));
+  const m = inproc();
+  fs.mkdirSync(m.ai, { recursive: true });
+  fs.writeFileSync(path.join(m.ai, "crazyphone_summary.json"), "{}");
+  assert.equal((await m.generate()).error, null);
+  assert.ok(!fs.existsSync(path.join(m.ai, "crazyphone_summary.json")));
+  const st = readAi(m, "crazyphone_status.json");
+  assert.deepEqual(Object.keys(st.files).sort(), ["finance", "latest", "products"]);
+  assert.ok(!JSON.stringify(st).includes("summary"));
+});
+
+test("products: платени и нулеви продажби, себестойност, флагове", () => {
+  const s = JSON.parse(fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_products.json"), "utf8"));
   const P = Object.fromEntries(s.products.cols.map((c, i) => [c, i]));
   const rev = s.products.rows.map((x) => x[P.revenue]);
   assert.deepEqual(rev, [...rev].sort((a, b) => b - a));
@@ -324,8 +338,8 @@ test("кратка версия: платени и нулеви продажби
   assert.ok(Math.abs(s.totals.physicalStockCostValue - goodsValue) < 0.01);
 });
 
-test("кратка версия: финанси — направления, бюджет, остатъци, оборотни пари, последните 30 дни", () => {
-  const s = JSON.parse(fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_summary.json"), "utf8"));
+test("finance: направления, бюджет, остатъци, оборотни пари, последните 30 дни", () => {
+  const s = JSON.parse(fs.readFileSync(path.join(srv.dir, "ai", "crazyphone_finance.json"), "utf8"));
   const f = s.finance, FM = Object.fromEntries(f.months.cols.map((c, i) => [c, i]));
   // приходите по направления = пълния файл (stores[].months[].revenue)
   for (const st of r.stores) {
@@ -349,7 +363,7 @@ test("кратка версия: финанси — направления, бю
   const days = new Set(f.daily.rows.map((x) => x[1]));
   assert.ok(days.size === 30 || days.size === 29, String(days.size));
   assert.match(s.notes.finance.cashFloat, /НЕ са касова/);
-  assert.match(s.notes.stockType, /не е налична/);
+  assert.match(readOut("crazyphone_products.json")[0].notes.stockType, /не е налична/);
 });
 
 // ---- Нивата: crazyphone_finance.json и crazyphone_products.json
@@ -359,7 +373,7 @@ test("нива: всички файлове са от една снимка; с�
   const [st] = readOut("crazyphone_status.json");
   assert.equal(st.state, r.reportState);
   assert.equal(st.snapshotId, r.snapshotId);
-  for (const k of ["latest", "summary", "finance", "products"]) {
+  for (const k of ["latest", "finance", "products"]) {
     const buf = fs.readFileSync(path.join(srv.dir, "ai", st.files[k].name));
     assert.equal(JSON.parse(buf).snapshotId, r.snapshotId, k);
     assert.equal(st.files[k].sha256, require("node:crypto").createHash("sha256").update(buf).digest("hex"), k);
@@ -369,17 +383,14 @@ test("нива: всички файлове са от една снимка; с�
   assert.ok(Buffer.byteLength(finRaw) < 50 * 1024, `finance ${Buffer.byteLength(finRaw)} B`);
   assert.ok(!/\n /.test(finRaw), "без отстъпи");
   assert.equal(fin.files.finance, "crazyphone_finance.json");
-  const [sum] = readOut("crazyphone_summary.json");
-  assert.match(sum.deprecated, /Временен/);
 });
 
-test("нива: finance съдържа финансовия контрол без артикулите; сумите са тези от краткия файл", () => {
-  const [fin] = readOut("crazyphone_finance.json"), [sum] = readOut("crazyphone_summary.json");
+test("нива: finance съдържа финансовия контрол без артикулите; сумите са тези от products и пълния файл", () => {
+  const [fin] = readOut("crazyphone_finance.json"), [p] = readOut("crazyphone_products.json");
   for (const k of ["products", "unsoldProducts", "minMax", "costIssues", "groups"]) assert.equal(fin[k], undefined, k);
-  assert.deepEqual(fin.finance, sum.finance);
-  assert.deepEqual(fin.sales, sum.sales);
-  assert.deepEqual(fin.salesCorrections, sum.salesCorrections);
-  assert.equal(fin.stock.stockCostValue, sum.totals.stockCostValue);
+  assert.deepEqual(fin.sales, p.sales);
+  assert.equal(fin.salesCorrections.count, r.salesCorrections.count);
+  assert.equal(fin.stock.stockCostValue, p.totals.stockCostValue);
   assert.match(fin.notes.finance.cashFloat, /НЕ са касова/);
   for (const x of fin.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
 });
@@ -403,10 +414,9 @@ test("нива: products — всички артикули по веднъж; б
   assert.match(p.notes.stockType, /не е налична/);
 });
 
-test("нива: артикул само с продажби на цена 0 отива при неплатените, със zeroQty", () => {
-  inproc(); // средата (демо) преди зареждането на модулите
+test("нива: артикул само с продажби на цена 0 отива при неплатените, със zeroQty", async () => {
+  const sum = await inprocSummary();
   const { buildProductsFile } = require("../src/ai-tiers");
-  const [sum] = readOut("crazyphone_summary.json");
   const P = Object.fromEntries(sum.products.cols.map((c, i) => [c, i]));
   const s = structuredClone(sum);
   const row = s.products.rows.find((x) => x[P.kind] === "goods");

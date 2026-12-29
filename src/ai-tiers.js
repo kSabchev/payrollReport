@@ -4,14 +4,15 @@
 //   от Microinvest, неприетите корекции, обобщение на наличността (без артикулите);
 // - crazyphone_products.json — артикулите: наличности, продажби, себестойност, зареждане, залежала стока.
 //   Артикулите без платени продажби са в отделна компактна таблица (не се премахват);
-// - crazyphone_latest.json   — пълният файл (подробни анализи и одит);
-// - crazyphone_summary.json  — временно, за обратна съвместимост (ще бъде премахнат).
-// Строят се от пълния отчет и от краткия (ai-summary.js), за да не се смятат едни и същи числа два пъти.
+// - crazyphone_latest.json   — пълният файл (подробни анализи и одит).
+// Строят се от пълния отчет през ai-summary.js (междинно обобщение, не се записва), за да не се смятат едни и същи числа два пъти.
 const { round2 } = require("./util");
 const { FINANCE_MEANING } = require("./ai-finance");
 
 const FILES = { status: "crazyphone_status.json", finance: "crazyphone_finance.json", products: "crazyphone_products.json",
-  latest: "crazyphone_latest.json", summary: "crazyphone_summary.json" };
+  latest: "crazyphone_latest.json" };
+// Премахнати файлове: изтриват се от папката при обновяване, за да не остане стар файл с друга снимка
+const REMOVED_FILES = ["crazyphone_summary.json"];
 const table = (cols, rows) => ({ cols, rows });
 const idx = (t) => Object.fromEntries(t.cols.map((c, i) => [c, i]));
 const q3 = (n) => Math.round(Number(n || 0) * 1000) / 1000;
@@ -37,7 +38,7 @@ function header(s, about) {
     validationStatus: { ...s.validationStatus, reportStateMeaning: REPORT_STATE },
   };
 }
-const crossRows = (s, names) => table(s.crossFileCheck.cols, s.crossFileCheck.rows.filter((x) => names.includes(x[0])));
+const crossRows = (s, names, label) => table(s.crossFileCheck.cols.map((c) => (c === "summary" ? label : c)), s.crossFileCheck.rows.filter((x) => names.includes(x[0])));
 
 // ---------------------------------------------------------------- crazyphone_finance.json
 function buildFinanceFile(s) {
@@ -46,7 +47,7 @@ function buildFinanceFile(s) {
     ...header(s, "Финансов контрол на магазина(ите): приходи по направления, разходи, бюджети, остатъци и превишения, оборотни пари, последните 30 дни по дни, "
       + "продажбите по месеци от Microinvest. Артикулите са в crazyphone_products.json, подробностите — в crazyphone_latest.json."),
     reconciliation: s.reconciliation,
-    crossFileCheck: crossRows(s, ["revenueApp", "salesByProduct", "stockCostValue"]),
+    crossFileCheck: crossRows(s, ["revenueApp", "salesByProduct", "stockCostValue"], "finance"),
     notes: { finance: FINANCE_MEANING, vat, zeroPrice },
     fields: {
       tables: s.fields.tables,
@@ -54,7 +55,7 @@ function buildFinanceFile(s) {
       sales: s.fields.sales, previousMonths: s.fields.previousMonths, salesCorrections: s.fields.salesCorrections,
       revenueReconciliation: s.fields.revenueReconciliation, deadStock: s.fields.deadStock,
       stock: "Наличността сега (по средна доставна цена) и залежалата стока — обобщено; по артикули — в crazyphone_products.json. Наличността НЕ е пари.",
-      crossFileCheck: "Сверка с пълния файл от същата снимка: latest — сумата там, summary — тук.",
+      crossFileCheck: "Сверка с пълния файл от същата снимка: latest — сумата там, finance — тук.",
     },
     finance: s.finance,
     sales: s.sales,
@@ -165,4 +166,4 @@ function buildProductsFile(s) {
   };
 }
 
-module.exports = { buildFinanceFile, buildProductsFile, reportState, REPORT_STATE, FILES, UNSOLD_COLS };
+module.exports = { buildFinanceFile, buildProductsFile, reportState, REPORT_STATE, FILES, REMOVED_FILES, UNSOLD_COLS };

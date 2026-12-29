@@ -54,7 +54,7 @@ function expenseTypesHelp() {
 // ------------------------------------------------------------ AI отчет (JSON за анализ)
 const kb = (n) => (n >= 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
 // Файловете на AI отчета (всички от една снимка на данните)
-const AI_FILES = [["finance", "финанси"], ["products", "артикули"], ["latest", "пълен"], ["summary", "кратък, временно"]];
+const AI_FILES = [["finance", "финанси"], ["products", "артикули"], ["latest", "пълен"]];
 function aiFiles(files) {
   if (!files) return "";
   const list = AI_FILES.filter(([k]) => files[k]).map(([k, label]) => `${esc(files[k].name)} (${label}, ${kb(files[k].bytes)})`);
