@@ -6,9 +6,15 @@
 // прилагат само с бутона „Приеми корекциите“ — с резервно копие преди това и запис в историята
 // (дата на продажбата, обект, група и колона, стара и нова стойност, разлика, кога е открита).
 // Ръчно въведените приходи, разходите, бюджетите и оборотните пари не се пипат.
+// Обичайното резервно копие е без продажбите (cache), затова преди прилагане старите стойности на
+// засегнатите дни се записват в отделен файл backups/data-ГГГГ-ММ-ДД-ЧЧММСС-sales-cache.json
+// (копира се и във втората папка / NAS). Връщане: scripts/restore-sales-cache.js.
 const { fmt, round2, daysBetween } = require("./util");
 const { data, saveData } = require("./data");
-const { RECENT_DAYS } = require("./config");
+const fs = require("fs");
+const path = require("path");
+const { RECENT_DAYS, BACKUP_DIR } = require("./config");
+const { pad } = require("./util");
 const { source, fromDb, catalog, columnForGroup } = require("./microinvest");
 const { audit } = require("./history");
 const { backup, friendlyFsError } = require("./backup");
@@ -85,9 +91,19 @@ function correctionsStatus(limit = 100) {
 async function applyCorrections(user) {
   const list = state.list;
   if (!list.length) throw new Error("Няма открити корекции. Първо обновете AI отчета.");
-  let file = null;
-  try { file = backup("before-sales-corrections"); } catch (e) { throw new Error("Резервното копие не е направено: " + friendlyFsError(e)); }
+  let file = null, cacheFile = null;
   const days = [...new Set(list.map((c) => c.date))].sort();
+  try {
+    file = backup("before-sales-corrections");
+    // старите продажби за засегнатите дни — за да могат да се върнат (обичайното копие е без тях)
+    const now = new Date();
+    cacheFile = `data-${fmt(now)}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}-sales-cache.json`;
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const target = path.join(BACKUP_DIR, cacheFile);
+    fs.writeFileSync(target + ".tmp", JSON.stringify({ kind: "sales-cache-before-corrections", createdAt: now.toISOString(),
+      days: Object.fromEntries(days.map((d) => [d, data.cache[d] ?? null])), corrections: list }, null, 1));
+    fs.renameSync(target + ".tmp", target);
+  } catch (e) { throw new Error("Резервното копие не е направено: " + friendlyFsError(e)); }
   const rows = await fromDb("sales-full", user, { trigger: "manual", from: days[0], to: days.at(-1) }, async () => {
     const r = await source.salesByGroup(days[0], days.at(-1));
     return [r, { rows: r.length }];
@@ -104,8 +120,8 @@ async function applyCorrections(user) {
   saveData();
   const total = round2(list.reduce((s, c) => s + c.diff, 0));
   audit(user, "sales-corrections", `Приети корекции от Microinvest: ${list.length} реда в ${days.length} дни, разлика ${total.toFixed(2)}`
-    + (file ? ` (резервно копие: ${file})` : ""), { corrections: list.map(({ date, objectId, groupId, column, old, new: nv, diff, detectedAt }) =>
-    ({ date, objectId, groupId, column, old, new: nv, diff, detectedAt })), backup: file });
+    + ` (старите стойности: ${cacheFile}${file ? `, резервно копие: ${file}` : ""})`, { corrections: list.map(({ date, objectId, groupId, column, old, new: nv, diff, detectedAt }) =>
+    ({ date, objectId, groupId, column, old, new: nv, diff, detectedAt })), backup: file, cacheBackup: cacheFile });
   state = { ...state, list: [] };
   return correctionsStatus();
 }

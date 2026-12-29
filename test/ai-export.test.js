@@ -219,7 +219,8 @@ test("актуалност: без връзка с Microinvest последни�
     // статусът: последният опит е неуспешен, данните са остарели
     const st = JSON.parse(fs.readFileSync(path.join(s3.dir, "ai", "crazyphone_status.json"), "utf8"));
     assert.equal(st.lastAttemptOk, false);
-    assert.match(st.lastAttemptError, /не е настроена/);
+    assert.equal(st.lastAttemptError, "microinvest-connection"); // само вид, без технически подробности
+    assert.ok(!JSON.stringify(st).includes("MI_SQL") && !JSON.stringify(st).includes(s3.dir.replace(/\\/g, "\\\\")));
     assert.equal(st.stale, true);
     assert.ok(st.lastAttemptAt);
     // данни за вход няма в статуса

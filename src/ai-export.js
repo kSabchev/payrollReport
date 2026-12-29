@@ -447,7 +447,7 @@ function generate(user = null) {
       const report = await buildAiReport(user);
       const json = toJson(report);
       securityCheck(report, json);
-      const finance = buildFinance(report.period, redact);
+      const finance = buildFinance(report.period, redact, new Date(), correctionsStatus(100000).list);
       const summary = buildSummary(report, finance);
       const summaryJson = toJson(summary, true);
       securityCheck(summary, summaryJson);
@@ -457,9 +457,12 @@ function generate(user = null) {
       for (const [file, text] of files) await fsp.writeFile(file + ".tmp", text);
       for (const [file] of files) await fsp.rename(file + ".tmp", file);
       if (state.error) logHistory({ kind: "change", action: "ai-export-restored", text: "AI отчетът се обновява отново" });
+      const fileInfo = (name, text) => ({ name, snapshotId: report.snapshotId, bytes: Buffer.byteLength(text),
+        sha256: crypto.createHash("sha256").update(text).digest("hex") });
       state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json), summaryBytes: Buffer.byteLength(summaryJson),
         microinvestOk: true, lastFetch: report.freshness.lastSuccessfulMicroinvestFetch, snapshotId: report.snapshotId,
-        validation: report.validationStatus.status, lastSuccessAt: report.generatedAt };
+        validation: report.validationStatus.status, lastSuccessAt: report.generatedAt,
+        pendingCorrections: correctionsStatus().count, files: { latest: fileInfo(FILE, json), summary: fileInfo(SUMMARY_FILE, summaryJson) } };
     } catch (e) {
       const message = e.code ? `${e.code}: ${e.message}` : e.message;
       if (state.error !== message) logHistory({ kind: "change", action: "ai-export-failed", text: `AI отчетът не е обновен: ${message}` });
@@ -472,23 +475,38 @@ function generate(user = null) {
   return state.running;
 }
 
-// crazyphone_status.json — пише се след всеки опит (успешен или не), без да се пипат последните валидни файлове.
-// Така и LLM може да разбере, че последното обновяване не е успяло и данните са остарели.
+// Вид на грешката, без технически подробности (сървър, потребител, пътища) — те са само в Настройки
+function errorCategory(msg = "") {
+  if (/permission|права/i.test(msg)) return "microinvest-permission";
+  if (/не е настроена|SQL Server|инстанцията|Няма връзка|отказа входа|базата/i.test(msg)) return "microinvest-connection";
+  if (/проверката за сигурност/.test(msg)) return "security-check";
+  if (/ENOSPC|EACCES|EPERM|ENOENT|EBUSY|EIO|ETIMEDOUT/.test(msg)) return "file-write";
+  return "other";
+}
+
+// crazyphone_status.json — пише се след всеки опит (успешен или не) и ПОСЛЕДЕН, след двата файла.
+// По него LLM проверява актуалността и валидността, без да отваря големите файлове. Без чувствителни данни.
 async function writeStatus() {
   const now = new Date(), ok = !state.error;
   const lastSuccess = state.at ? new Date(state.at) : null;
   const status = {
     schemaVersion: SCHEMA_VERSION,
+    checkedAt: localIso(now),
     lastAttemptAt: localIso(new Date(state.lastTry || now)),
     lastAttemptOk: ok,
-    ...(ok ? {} : { lastAttemptError: state.error }),
+    ...(ok ? {} : { lastAttemptError: errorCategory(state.error), lastAttemptErrorNote: "Подробности — в Настройки на приложението." }),
     lastSuccessAt: lastSuccess ? localIso(lastSuccess) : null,
+    hoursSinceLastSuccess: lastSuccess ? round2((now - lastSuccess) / 36e5) : null,
+    staleAfterHours: STALE_HOURS,
+    stale: !ok || !lastSuccess || now - lastSuccess > STALE_HOURS * 36e5,
     snapshotId: state.snapshotId ?? null,
     validationStatus: state.validation ?? null,
-    stale: !ok || !lastSuccess || now - lastSuccess > STALE_HOURS * 36e5,
-    files: { latest: FILE, summary: SUMMARY_FILE },
-    note: "Двата файла са валидни, ако snapshotId в тях е равен на snapshotId тук. При неуспешно обновяване остават последните валидни файлове "
-      + "(lastAttemptOk = false, stale = true).",
+    pendingSalesCorrections: state.pendingCorrections ?? null,
+    files: state.files ?? null,
+    howToVerify: "Последната валидна двойка е тази с snapshotId тук. Отворете crazyphone_summary.json / crazyphone_latest.json и проверете, че snapshotId "
+      + "в тях е същият (и при нужда bytes/sha256). Ако не е — файлът още се синхронизира (NAS → Google Drive) или е от друго обновяване: изчакайте и "
+      + "проверете отново, не смесвайте файлове с различен snapshotId. lastAttemptOk = false означава, че последното обновяване не е успяло и файловете "
+      + "са от lastSuccessAt; stale = true — данните са остарели.",
   };
   await fsp.mkdir(AI_EXPORT_DIR, { recursive: true });
   const file = path.join(AI_EXPORT_DIR, STATUS_FILE);
@@ -512,7 +530,8 @@ async function check() {
     try { state.at = (await fsp.stat(path.join(AI_EXPORT_DIR, FILE))).mtime.toISOString(); } catch {}
     try {
       const st = JSON.parse(await fsp.readFile(path.join(AI_EXPORT_DIR, STATUS_FILE), "utf8"));
-      Object.assign(state, { snapshotId: st.snapshotId ?? null, validation: st.validationStatus ?? null });
+      Object.assign(state, { snapshotId: st.snapshotId ?? null, validation: st.validationStatus ?? null, files: st.files ?? null,
+        pendingCorrections: st.pendingSalesCorrections ?? null });
     } catch {}
   }
   if (state.at && Date.parse(state.at) >= slot().getTime()) return;

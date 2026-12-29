@@ -17,3 +17,4 @@ data-demo.local.json
 *.tmp
 # Резултат от scripts/discover-microinvest.js
 discovery-*.json
+ai-check-out/

@@ -155,6 +155,13 @@ test("грешка при четене от Microinvest: последните в
   assert.equal(st0.snapshotId, before.snapshotId);
   assert.equal(st0.lastAttemptOk, true);
   assert.equal(st0.stale, false);
+  // по статуса се проверява и дали файлът е синхронизиран докрай: snapshotId, размер, sha256
+  for (const [k, f] of [["latest", "crazyphone_latest.json"], ["summary", "crazyphone_summary.json"]]) {
+    const buf = fs.readFileSync(path.join(m.ai, f));
+    assert.equal(st0.files[k].snapshotId, before.snapshotId);
+    assert.equal(st0.files[k].bytes, buf.length);
+    assert.equal(st0.files[k].sha256, require("node:crypto").createHash("sha256").update(buf).digest("hex"));
+  }
 
   const goods = m.source.goods;
   m.source.goods = async () => { throw new Error("The SELECT permission was denied on the object 'Store'"); };
@@ -168,9 +175,11 @@ test("грешка при четене от Microinvest: последните в
   assert.equal(readAi(m, "crazyphone_summary.json").snapshotId, before.snapshotId);
   const st = readAi(m, "crazyphone_status.json");
   assert.equal(st.lastAttemptOk, false);
-  assert.match(st.lastAttemptError, /permission/);
+  assert.equal(st.lastAttemptError, "microinvest-permission");
+  assert.ok(!JSON.stringify(st).includes("Store"), "без технически подробности");
   assert.equal(st.stale, true);
   assert.equal(st.snapshotId, before.snapshotId, "последната валидна снимка");
+  assert.equal(st.files.latest.sha256, st0.files.latest.sha256);
   assert.ok(st.lastSuccessAt);
 });
 
@@ -211,15 +220,45 @@ test("корекции в Microinvest: откриват се, не се запи
   assert.equal(row[C.new], real);
   assert.equal(row[C.diff], -10);
   assert.ok(row[C.detectedAt]);
-  // прилагане: кешът се оправя, записва се в историята
+  // финансите: приходите са стойностите в приложението, а неприетата корекция е отделно
+  const { buildFinance } = require("../src/ai-finance");
+  const fin = buildFinance(rep.period, m.redact, new Date(), m.correctionsStatus(1000).list);
+  const FM = Object.fromEntries(fin.months.cols.map((c, i) => [c, i]));
+  const st0 = m.data.stores.find((x) => String(x.objectId) === obj);
+  const fm = fin.months.rows.find((x) => x[FM.store] === st0.id && x[FM.month] === day.slice(0, 7));
+  assert.equal(fm[FM.pendingSalesCorrections], -10);
+  const appMonth = rep.stores.find((x) => x.id === st0.id).months.find((x) => x.month === day.slice(0, 7));
+  assert.equal(fm[FM.revenue], appMonth.revenue.total, "приходите са тези в приложението (корекцията не е приложена)");
+
+  // ръчно въведен приход в същия ден и колона — остава и след прилагането
+  const col = m.columnForGroup(gid);
+  (m.data.byStore[st0.id].revenueManual[day] ||= {})[col] = 777;
+
+  // прилагане: кешът се оправя, старите стойности са във файл, записва се в историята
   const st = await m.applyCorrections(null);
   assert.equal(st.count, 0);
   assert.equal(m.data.cache[day].byObject[obj][gid], real);
+  assert.equal(m.data.byStore[st0.id].revenueManual[day][col], 777, "ръчният приход е защитен");
   const h = m.readHistory(day, new Date().toISOString().slice(0, 10), "change").entries.find((e) => e.action === "sales-corrections");
   assert.ok(h, "в историята");
   assert.equal(h.corrections[0].diff, -10);
+  const snapFile = path.join(m.dir, "backups", h.cacheBackup);
+  const snap = JSON.parse(fs.readFileSync(snapFile, "utf8"));
+  assert.equal(snap.days[day].byObject[obj][gid], real + 10, "старата стойност е запазена");
   assert.equal((await m.buildAiReport()).salesCorrections.count, 0);
   await assert.rejects(m.applyCorrections(null), /Няма открити корекции/);
+  delete m.data.byStore[st0.id].revenueManual[day][col];
+
+  // връщане на старите стойности със скрипта (data.json на диска, при спряна услуга)
+  m.saveData();
+  const { spawnSync } = require("node:child_process");
+  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts", "restore-sales-cache.js"), snapFile],
+    { env: { ...process.env }, encoding: "utf8" });
+  assert.equal(res.status, 0, res.stderr);
+  const dataFile = fs.readdirSync(m.dir).find((f) => /^data-demo\.local\.json$/.test(f));
+  const restored = JSON.parse(fs.readFileSync(path.join(m.dir, dataFile), "utf8"));
+  assert.equal(restored.cache[day].byObject[obj][gid], real + 10);
+  assert.ok(fs.readdirSync(path.join(m.dir, "backups")).some((f) => /before-restore-sales-cache/.test(f)));
 });
 
 // ---- Кратката версия (crazyphone_summary.json)
