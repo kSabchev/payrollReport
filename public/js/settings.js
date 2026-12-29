@@ -53,6 +53,13 @@ function expenseTypesHelp() {
 
 // ------------------------------------------------------------ AI отчет (JSON за анализ)
 const kb = (n) => (n >= 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
+// Файловете на AI отчета (всички от една снимка на данните)
+const AI_FILES = [["finance", "финанси"], ["products", "артикули"], ["latest", "пълен"], ["summary", "кратък, временно"]];
+function aiFiles(files) {
+  if (!files) return "";
+  const list = AI_FILES.filter(([k]) => files[k]).map(([k, label]) => `${esc(files[k].name)} (${label}, ${kb(files[k].bytes)})`);
+  return list.length ? "; файлове: " + list.join(", ") : "";
+}
 function aiExportSettings() {
   const x = S.meta.aiExport;
   if (!x) return "";
@@ -62,8 +69,7 @@ function aiExportSettings() {
     <p class="help">Файл с разходите (с описанията от „Разни“), приходите по колони, артикулите, наличностите, продажбите и доставките
       по артикул за последните ${x.months} месеца, за анализ с друга програма (напр. ChatGPT или Claude). Преди запис продажбите се
       обновяват от Microinvest, сборът на магазините се сверява с общия, а телефони, имейли и други лични данни в описанията се скриват.
-      Обновява се всеки ден в ${esc(x.time)} и с бутона. Пълният файл: <strong>${esc(x.file)}</strong>${x.bytes ? ` (${kb(x.bytes)})` : ""};
-      кратката версия (по-малко токени): <strong>${esc(x.summaryFile)}</strong>${x.summaryBytes ? ` (${kb(x.summaryBytes)})` : ""}.
+      Обновява се всеки ден в ${esc(x.time)} и с бутона. Папка: <strong>${esc(x.dir)}</strong>${aiFiles(x.files)}.
       ${when ? `Последно обновен: ${esc(when)}` : "Още не е създаден."}
       <span class="muted">Папката, часът и броят месеци се сменят в .env (AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS).</span></p>
     ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}. Остават последните успешни файлове; това пише и в crazyphone_status.json.</p>` : ""}

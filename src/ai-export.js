@@ -10,8 +10,9 @@
 // - сумите са с обяснение какво НЕ са (оборот, а не печалба; остатъкът не е свободни пари);
 // - в текстовете се скриват телефони, имейли, ЕГН, IBAN и номера на карти, а целият файл се
 //   проверява за пароли, сесии и ключове. Ако такива има, файлът не се записва.
-// Заедно с него се записва и кратката версия crazyphone_summary.json (ai-summary.js, с финансите от
-// ai-finance.js) — двата от една и съща снимка на данните (snapshotId).
+// Заедно с него се записват crazyphone_finance.json и crazyphone_products.json (ai-tiers.js) и временно
+// кратката версия crazyphone_summary.json (ai-summary.js, с финансите от ai-finance.js) — всички от една и съща
+// снимка на данните (snapshotId).
 // Версия 2.0 добавя данни по артикули (ai-products.js): справочници, наличности, продажби и доставки
 // по артикул, трансфери. Версия 2.1: продажбите за целия период се изтеглят наново и разликите със
 // запазените се показват (sales-corrections.js), без да се записват.
@@ -28,13 +29,14 @@ const { sd, storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = requ
 const { productSections, PRODUCT_FIELDS } = require("./ai-products");
 const { buildSummary } = require("./ai-summary");
 const { buildFinance } = require("./ai-finance");
+const { buildFinanceFile, buildProductsFile, reportState, REPORT_STATE, FILES } = require("./ai-tiers");
 const { detectCorrections, correctionsStatus } = require("./sales-corrections");
 const crypto = require("crypto");
 
-const FILE = "crazyphone_latest.json";
-const SUMMARY_FILE = "crazyphone_summary.json"; // кратката версия (ai-summary.js)
+const FILE = FILES.latest;
+const SUMMARY_FILE = FILES.summary; // кратката версия (ai-summary.js) — временно, за обратна съвместимост
 const SCHEMA_VERSION = "2.1";
-const STATUS_FILE = "crazyphone_status.json"; // малък файл: последен опит, последно успешно, грешка, snapshotId
+const STATUS_FILE = FILES.status; // малък файл: последен опит, последно успешно, грешка, snapshotId
 const TOP_PERIOD = 30;   // най-продавани за целия период
 const TOP_MONTH = 10;    // най-продавани за всеки месец
 const RETRY = 30 * 60000; // след грешка при автоматичното обновяване
@@ -351,6 +353,7 @@ async function buildAiReport(user = null, now = new Date()) {
     snapshotId: `${at.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z-${crypto.randomBytes(3).toString("hex")}`,
     about: "Отчет за приходите и разходите на магазин(и) от програмата PayrollReport, за анализ. "
       + "Приходите са продажбите от Microinvest Склад Про по колони (групи артикули), разходите са въведени ръчно в програмата.",
+    reportState: reportState({ failedChecks: failed }),
     generatedAt: localIso(at),
     generatedAtUtc: at.toISOString(),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -443,26 +446,32 @@ function generate(user = null) {
   state.lastTry = Date.now();
   state.running = (async () => {
     try {
-      // двата файла са от една и съща снимка на данните (един snapshotId)
+      await loadPrevious();
+      // всички файлове са от една и съща снимка на данните (един snapshotId)
       const report = await buildAiReport(user);
       const json = toJson(report);
       securityCheck(report, json);
       const finance = buildFinance(report.period, redact, new Date(), correctionsStatus(100000).list);
       const summary = buildSummary(report, finance);
-      const summaryJson = toJson(summary, true);
-      securityCheck(summary, summaryJson);
+      const out = { latest: [report, json], summary: [summary, toJson(summary, true)] };
+      for (const [k, build] of [["finance", buildFinanceFile], ["products", buildProductsFile]]) {
+        const x = build(summary);
+        out[k] = [x, toJson(x, true)];
+      }
+      for (const [x, text] of Object.values(out).slice(1)) securityCheck(x, text);
       await fsp.mkdir(AI_EXPORT_DIR, { recursive: true });
-      // и двата файла първо във временни, после се заменят
-      const files = [[FILE, json], [SUMMARY_FILE, summaryJson]].map(([name, text]) => [path.join(AI_EXPORT_DIR, name), text]);
+      // всички файлове първо във временни, после се заменят (статусът — последен, след тях)
+      const files = Object.entries(out).map(([k, [, text]]) => [path.join(AI_EXPORT_DIR, FILES[k]), text]);
       for (const [file, text] of files) await fsp.writeFile(file + ".tmp", text);
       for (const [file] of files) await fsp.rename(file + ".tmp", file);
       if (state.error) logHistory({ kind: "change", action: "ai-export-restored", text: "AI отчетът се обновява отново" });
       const fileInfo = (name, text) => ({ name, snapshotId: report.snapshotId, bytes: Buffer.byteLength(text),
         sha256: crypto.createHash("sha256").update(text).digest("hex") });
-      state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json), summaryBytes: Buffer.byteLength(summaryJson),
+      state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json),
         microinvestOk: true, lastFetch: report.freshness.lastSuccessfulMicroinvestFetch, snapshotId: report.snapshotId,
-        validation: report.validationStatus.status, lastSuccessAt: report.generatedAt,
-        pendingCorrections: correctionsStatus().count, files: { latest: fileInfo(FILE, json), summary: fileInfo(SUMMARY_FILE, summaryJson) } };
+        validation: report.validationStatus.status, reportState: report.reportState, lastSuccessAt: report.generatedAt,
+        pendingCorrections: correctionsStatus().count,
+        files: Object.fromEntries(Object.entries(out).map(([k, [, text]]) => [k, fileInfo(FILES[k], text)])) };
     } catch (e) {
       const message = e.code ? `${e.code}: ${e.message}` : e.message;
       if (state.error !== message) logHistory({ kind: "change", action: "ai-export-failed", text: `AI отчетът не е обновен: ${message}` });
@@ -484,13 +493,17 @@ function errorCategory(msg = "") {
   return "other";
 }
 
-// crazyphone_status.json — пише се след всеки опит (успешен или не) и ПОСЛЕДЕН, след двата файла.
+// crazyphone_status.json — пише се след всеки опит (успешен или не) и ПОСЛЕДЕН, след останалите файлове.
 // По него LLM проверява актуалността и валидността, без да отваря големите файлове. Без чувствителни данни.
+// state: ok / ok-pending-corrections / warnings — последното обновяване е успяло (вижте reportState);
+// last-attempt-failed — не е успяло, файловете са от lastSuccessAt; no-valid-report — няма успешно обновяване.
 async function writeStatus() {
   const now = new Date(), ok = !state.error;
-  const lastSuccess = state.at ? new Date(state.at) : null;
+  const lastSuccess = state.at && state.snapshotId ? new Date(state.at) : null;
+  const stale = !ok || !lastSuccess || now - lastSuccess > STALE_HOURS * 36e5;
   const status = {
     schemaVersion: SCHEMA_VERSION,
+    state: !lastSuccess ? "no-valid-report" : !ok ? "last-attempt-failed" : state.reportState || state.validation || null,
     checkedAt: localIso(now),
     lastAttemptAt: localIso(new Date(state.lastTry || now)),
     lastAttemptOk: ok,
@@ -498,15 +511,28 @@ async function writeStatus() {
     lastSuccessAt: lastSuccess ? localIso(lastSuccess) : null,
     hoursSinceLastSuccess: lastSuccess ? round2((now - lastSuccess) / 36e5) : null,
     staleAfterHours: STALE_HOURS,
-    stale: !ok || !lastSuccess || now - lastSuccess > STALE_HOURS * 36e5,
+    stale,
     snapshotId: state.snapshotId ?? null,
+    reportState: state.reportState ?? null,
     validationStatus: state.validation ?? null,
     pendingSalesCorrections: state.pendingCorrections ?? null,
     files: state.files ?? null,
-    howToVerify: "Последната валидна двойка е тази с snapshotId тук. Отворете crazyphone_summary.json / crazyphone_latest.json и проверете, че snapshotId "
-      + "в тях е същият (и при нужда bytes/sha256). Ако не е — файлът още се синхронизира (NAS → Google Drive) или е от друго обновяване: изчакайте и "
-      + "проверете отново, не смесвайте файлове с различен snapshotId. lastAttemptOk = false означава, че последното обновяване не е успяло и файловете "
-      + "са от lastSuccessAt; stale = true — данните са остарели.",
+    meaning: {
+      state: "ok — последното обновяване е успяло, проверките са минали; ok-pending-corrections — успяло, но в Microinvest има неприети промени на "
+        + "стари продажби (приходите са стойностите в приложението, без тях — вижте salesCorrections във finance); warnings — успяло, но има неуспешни "
+        + "проверки; last-attempt-failed — последното обновяване НЕ е успяло, файловете са от lastSuccessAt (последната валидна снимка); "
+        + "no-valid-report — няма успешно обновяване.",
+      reportState: REPORT_STATE,
+      pendingSalesCorrections: "Брой неприети корекции към момента на последния опит (може да се различава от този в отчета, ако са приети след него).",
+    },
+    howToVerify: [
+      "1. Използвайте само файлове, чийто snapshotId е същият като snapshotId тук. Финансите: crazyphone_finance.json; артикулите: "
+        + "crazyphone_products.json; подробно: crazyphone_latest.json. crazyphone_summary.json е временен (за обратна съвместимост).",
+      "2. Ако snapshotId във файл е различен (или bytes/sha256 не съвпадат с files тук) — файлът още се синхронизира (NAS → Google Drive) или е от друго "
+        + "обновяване. НЕ комбинирайте файлове с различен snapshotId; изчакайте и проверете отново.",
+      "3. stale = true или state = last-attempt-failed — данните са от lastSuccessAt; кажете го при анализа. state = no-valid-report — няма данни за анализ.",
+      "4. reportState/state = ok-pending-corrections — сумите са валидни за приложението, но Microinvest е променил стари продажби; разликите са в salesCorrections.",
+    ],
   };
   await fsp.mkdir(AI_EXPORT_DIR, { recursive: true });
   const file = path.join(AI_EXPORT_DIR, STATUS_FILE);
@@ -523,17 +549,22 @@ function slot(now = new Date()) {
 }
 
 // Всяка минута: ако отчетът е по-стар от последния час за обновяване — генерира го
+// При стартиране (или при първото обновяване): последната валидна снимка от съществуващите файлове,
+// за да я посочи статусът, ако следващото обновяване не успее
+async function loadPrevious() {
+  if (state.checked) return;
+  state.checked = true;
+  try { state.at = (await fsp.stat(path.join(AI_EXPORT_DIR, FILE))).mtime.toISOString(); } catch {}
+  try {
+    const st = JSON.parse(await fsp.readFile(path.join(AI_EXPORT_DIR, STATUS_FILE), "utf8"));
+    Object.assign(state, { snapshotId: st.snapshotId ?? null, validation: st.validationStatus ?? null, reportState: st.reportState ?? null, files: st.files ?? null,
+      pendingCorrections: st.pendingSalesCorrections ?? null });
+  } catch {}
+}
+
 async function check() {
   if (!AI_EXPORT_DIR || state.running) return;
-  if (!state.checked) {
-    state.checked = true; // при стартиране: датата на съществуващия файл
-    try { state.at = (await fsp.stat(path.join(AI_EXPORT_DIR, FILE))).mtime.toISOString(); } catch {}
-    try {
-      const st = JSON.parse(await fsp.readFile(path.join(AI_EXPORT_DIR, STATUS_FILE), "utf8"));
-      Object.assign(state, { snapshotId: st.snapshotId ?? null, validation: st.validationStatus ?? null, files: st.files ?? null,
-        pendingCorrections: st.pendingSalesCorrections ?? null });
-    } catch {}
-  }
+  await loadPrevious();
   if (state.at && Date.parse(state.at) >= slot().getTime()) return;
   if (state.error && Date.now() - state.lastTry < RETRY) return;
   await generate();
@@ -547,7 +578,8 @@ function startAiExport() {
 
 function aiExportStatus() {
   return { enabled: !!AI_EXPORT_DIR, dir: AI_EXPORT_DIR, file: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, FILE) : null,
-    summaryFile: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, SUMMARY_FILE) : null, summaryBytes: state.summaryBytes ?? null,
+    summaryFile: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, SUMMARY_FILE) : null, summaryBytes: state.files?.summary?.bytes ?? null,
+    files: state.files ?? null, reportState: state.reportState ?? null,
     time: AI_EXPORT_TIME, months: AI_EXPORT_MONTHS, at: state.at, error: state.error, warnings: state.warnings ?? null,
     microinvestOk: state.microinvestOk ?? null, snapshotId: state.snapshotId ?? null, corrections: correctionsStatus(), bytes: state.bytes ?? null, lastFetch: state.lastFetch ?? null, running: !!state.running };
 }

@@ -229,6 +229,23 @@ const sqlSource = {
       GROUP BY d.operType`, rangeParams(from, to));
   },
 
+  // Права за запис на потребителя (за scripts/ai-check.js — проверка преди теста). Само чете системни функции:
+  // роли, права върху базата и върху обектите, които потребителят вижда. Очаква се всичко да е 0/null.
+  async permissions() {
+    const perm = (p) => `HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', '${p}')`;
+    const [db] = await query(`SELECT IS_SRVROLEMEMBER('sysadmin') AS sysadmin, IS_ROLEMEMBER('db_owner') AS dbOwner,
+        IS_ROLEMEMBER('db_datawriter') AS dbDataWriter, IS_ROLEMEMBER('db_ddladmin') AS dbDdlAdmin,
+        ${["INSERT", "UPDATE", "DELETE", "ALTER", "CONTROL", "CREATE TABLE", "CREATE PROCEDURE", "EXECUTE"].map((p) => `${perm(p)} AS [${p}]`).join(", ")}`);
+    const name = "QUOTENAME(SCHEMA_NAME(o.schema_id)) + '.' + QUOTENAME(o.name)";
+    const objects = await query(`SELECT o.name AS name, RTRIM(o.type) AS type,
+        HAS_PERMS_BY_NAME(${name}, 'OBJECT', 'INSERT') AS [INSERT], HAS_PERMS_BY_NAME(${name}, 'OBJECT', 'UPDATE') AS [UPDATE],
+        HAS_PERMS_BY_NAME(${name}, 'OBJECT', 'DELETE') AS [DELETE], HAS_PERMS_BY_NAME(${name}, 'OBJECT', 'ALTER') AS [ALTER]
+      FROM sys.objects o WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0`);
+    const procs = await query(`SELECT o.name AS name, RTRIM(o.type) AS type, HAS_PERMS_BY_NAME(${name}, 'OBJECT', 'EXECUTE') AS [EXECUTE]
+      FROM sys.objects o WHERE o.type IN ('P', 'PC', 'X') AND o.is_ms_shipped = 0`);
+    return { db, objects: [...objects, ...procs] };
+  },
+
   // Брой документи по месец и вид операция: [{ period, operType, docs, lines }]
   docCounts(from, to) {
     const p = PERIOD.month;

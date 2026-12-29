@@ -165,6 +165,7 @@ Object.assign(mockSource, {
     return [...st.values()];
   },
   possibleDuplicates: async () => [],
+  permissions: async () => ({ db: { sysadmin: 0, dbOwner: 0, dbDataWriter: 0, dbDdlAdmin: 0 }, objects: [] }),
 });
 
 module.exports = { mockSource };
