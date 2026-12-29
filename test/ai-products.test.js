@@ -418,7 +418,11 @@ test("нива: артикул само с продажби на цена 0 от
   s.unsoldProducts.rows.push([9001, "X1", "Тест без продажби", row[P.group], 5, 2, 0, 3.5, null, "2026-01-05"],
     [9002, "X2", "Тест без стойност", row[P.group], 5, 1, 0, 0, null, null]);
   s.crossFileCheck.rows.find((x) => x[0] === "products")[2] += 2;
-  s.crossFileCheck.rows.find((x) => x[0] === "stockCostValue")[2] = Math.round((s.crossFileCheck.rows.find((x) => x[0] === "stockCostValue")[2] + 3.5) * 100) / 100;
+  // пълният файл: новата стока (3.5) и наличност на артикул-услуга (7.25) — тя е само в inventory.totals, не в редовете (както в реалната база)
+  const T = Object.fromEntries(s.inventory.totals.cols.map((c, i) => [c, i]));
+  const inv = (kind, value) => { const x = Array(s.inventory.totals.cols.length).fill(0); x[T.obj] = 2; x[T.kind] = kind; x[T.costValue] = value; return x; };
+  s.inventory.totals.rows.push(inv("goods", 3.5), inv("service", 7.25));
+  s.crossFileCheck.rows.find((x) => x[0] === "stockCostValue")[2] = Math.round((s.crossFileCheck.rows.find((x) => x[0] === "stockCostValue")[2] + 3.5 + 7.25) * 100) / 100;
   const p = buildProductsFile(s);
   assert.deepEqual(p.unsoldProducts.rows.find((x) => x[0] === 9001), [9001, "X1", "Тест без продажби", row[P.group], 5, 2, 0, 3.5, "2026-01-05"]);
   assert.deepEqual(p.unsoldProducts.rows.find((x) => x[0] === 9002), [9002, "X2", "Тест без стойност", row[P.group], 5, 1, 0, 0, null, null, 0, "stockWithoutCost"]);
@@ -427,4 +431,5 @@ test("нива: артикул само с продажби на цена 0 от
   assert.equal(u[10], 3, "zeroQty");
   assert.equal(p.totals.soldInPeriod + p.totals.unsoldInPeriod, sum.totals.products + 2);
   for (const x of p.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
+  assert.ok(p.crossFileCheck.rows.some((x) => x[0] === "physicalStockCostValue"));
 });

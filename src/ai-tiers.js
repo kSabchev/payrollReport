@@ -101,11 +101,15 @@ function buildProductsFile(s) {
 
   // сверка: всички артикули по веднъж, оборот и стойност на наличността = пълния файл
   const latestOf = (name) => s.crossFileCheck.rows.find((x) => x[0] === name)?.[2];
+  const T = idx(s.inventory.totals); // таблицата от пълния файл (по обект и вид)
+  const kindValue = (k) => round2(s.inventory.totals.rows.filter((x) => x[T.kind] === k).reduce((a, x) => a + x[T.costValue], 0));
   const sum = (rows, i) => round2(rows.reduce((a, x) => a + (x[i] || 0), 0));
   const cross = [
     ["products", latestOf("products"), sold.length + unsold.length],
     ["salesByProduct", latestOf("salesByProduct"), sum(sold, P.revenue)],
-    ["stockCostValue", latestOf("stockCostValue"), round2(sum(sold, P.stockValue) + sum(unsold, V))],
+    // в редовете е само физическата стока; наличността на артикули-услуги (вид 3) е отделно, в inventory.totals
+    ["physicalStockCostValue", kindValue("goods"), round2(sum(sold, P.stockValue) + sum(unsold, V))],
+    ["stockCostValue", latestOf("stockCostValue"), round2(sum(sold, P.stockValue) + sum(unsold, V) + kindValue("service"))],
   ].map(([c, a, b]) => [c, a != null && Math.abs(a - b) < 0.005, a, b, a == null ? null : round2(b - a)]);
   const { stockType, minMax, stockAge, cost, zeroPrice, vat } = s.notes;
 
@@ -126,7 +130,9 @@ function buildProductsFile(s) {
         + "дали стоката е залежала или наскоро доставена (не е възраст на наличността).",
       minMax: s.fields.minMax, returns: s.fields.returns, costIssues: s.fields.costIssues, deadStock: s.fields.deadStock,
       groups: s.fields.groups + " Тук products включва и артикулите само с продажби на цена 0.",
-      crossFileCheck: "Сверка с пълния файл от същата снимка: latest — стойността там, products — тук.",
+      crossFileCheck: "Сверка с пълния файл от същата снимка: latest — стойността там, products — тук. physicalStockCostValue — сборът на stockValue "
+        + "в products и unsoldProducts (само физическа стока); stockCostValue — заедно с наличността на артикулите-услуги (inventory.totals, kind service), "
+        + "която в редовете е null.",
     },
     totals: { ...s.totals, soldInPeriod: sold.length, unsoldInPeriod: unsold.length,
       note: "soldInPeriod — с продажби с положителна цена; unsoldInPeriod — без тях (включително само с изписване на цена 0)." },
