@@ -176,6 +176,8 @@ function scrub(text) {
   console.log("\n--- Данни ---");
   console.log("  dataQuality:", JSON.stringify(latest.dataQuality));
   console.log("  totals (products):", JSON.stringify(prod.totals));
+  console.log(`  свързване магазин — обект: ${latest.scope.storeLinking}; магазини: ${latest.scope.stores.map((s) => `${s.name} → обект ${s.microinvestObjectId ?? "НЕ е избран"}`).join(", ")}`);
+  console.log(`  обекти: ${latest.scope.objects.map((o) => `${o.id} ${o.name} (${o.role})`).join(", ")}`);
   console.log("  наличност:", JSON.stringify(latest.inventory.totals.cols), JSON.stringify(latest.inventory.totals.rows));
   console.log(`  история от: ${prod.inventory.historyStart}`);
   console.log("  наличност на услуги:", JSON.stringify(latest.dataQuality.serviceStock ?? null));

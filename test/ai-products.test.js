@@ -392,12 +392,12 @@ test("нива: products — всички артикули по веднъж; б
   for (const x of p.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
   const P = Object.fromEntries(p.products.cols.map((c, i) => [c, i]));
   assert.ok(p.products.rows.every((x) => x[P.paidQty] !== 0 || x[P.revenue] !== 0));
-  assert.deepEqual(p.unsoldProducts.cols, ["id", "code", "name", "group", "price", "stockStore", "stockWarehouse", "stockValue",
+  assert.deepEqual(p.unsoldProducts.cols, ["id", "code", "name", "group", "price", "stockQty", "stockStore", "stockWarehouse", "stockValue",
     "lastPurchaseDate", "lastPaidSaleDate", "zeroQty", "issues"]);
   for (const x of p.unsoldProducts.rows) {
-    assert.ok(x.length >= 8 && x.length <= 12, JSON.stringify(x));
+    assert.ok(x.length >= 9 && x.length <= 13, JSON.stringify(x));
     const last = x[x.length - 1];
-    assert.ok(x.length === 8 || (last != null && !(x.length === 11 && last === 0)), "празните последни полета са изпуснати: " + JSON.stringify(x));
+    assert.ok(x.length === 9 || (last != null && !(x.length === 12 && last === 0)), "празните последни полета са изпуснати: " + JSON.stringify(x));
   }
   assert.match(p.fields.unsoldProducts, /съкратени/);
   assert.match(p.notes.stockType, /не е налична/);
@@ -415,20 +415,21 @@ test("нива: артикул само с продажби на цена 0 от
   // сверката: пълният файл без оборота на артикула
   s.crossFileCheck.rows.find((x) => x[0] === "salesByProduct")[2] = Math.round((s.crossFileCheck.rows.find((x) => x[0] === "salesByProduct")[2] - rev) * 100) / 100;
   // артикул без продажби: без последна продажба, без изписване и без проблеми — редът е съкратен до stockValue/lastPurchaseDate
-  s.unsoldProducts.rows.push([9001, "X1", "Тест без продажби", row[P.group], 5, 2, 0, 3.5, null, "2026-01-05"],
-    [9002, "X2", "Тест без стойност", row[P.group], 5, 1, 0, 0, null, null]);
+  s.unsoldProducts.rows.push([9001, "X1", "Тест без продажби", row[P.group], 5, 2, 2, 0, 3.5, null, "2026-01-05"],
+    [9002, "X2", "Тест без стойност", row[P.group], 5, 1, 1, 0, 0, null, null]);
   s.crossFileCheck.rows.find((x) => x[0] === "products")[2] += 2;
   // пълният файл: новата стока (3.5) и наличност на артикул-услуга (7.25) — тя е само в inventory.totals, не в редовете (както в реалната база)
   const T = Object.fromEntries(s.inventory.totals.cols.map((c, i) => [c, i]));
   const inv = (kind, value) => { const x = Array(s.inventory.totals.cols.length).fill(0); x[T.obj] = 2; x[T.kind] = kind; x[T.costValue] = value; return x; };
-  s.inventory.totals.rows.push(inv("goods", 3.5), inv("service", 7.25));
+  const g = inv("goods", 3.5); g[T.qty] = 3; // 2 + 1 бр. в обект 2 (магазин)
+  s.inventory.totals.rows.push(g, inv("service", 7.25));
   s.crossFileCheck.rows.find((x) => x[0] === "stockCostValue")[2] = Math.round((s.crossFileCheck.rows.find((x) => x[0] === "stockCostValue")[2] + 3.5 + 7.25) * 100) / 100;
   const p = buildProductsFile(s);
-  assert.deepEqual(p.unsoldProducts.rows.find((x) => x[0] === 9001), [9001, "X1", "Тест без продажби", row[P.group], 5, 2, 0, 3.5, "2026-01-05"]);
-  assert.deepEqual(p.unsoldProducts.rows.find((x) => x[0] === 9002), [9002, "X2", "Тест без стойност", row[P.group], 5, 1, 0, 0, null, null, 0, "stockWithoutCost"]);
+  assert.deepEqual(p.unsoldProducts.rows.find((x) => x[0] === 9001), [9001, "X1", "Тест без продажби", row[P.group], 5, 2, 2, 0, 3.5, "2026-01-05"]);
+  assert.deepEqual(p.unsoldProducts.rows.find((x) => x[0] === 9002), [9002, "X2", "Тест без стойност", row[P.group], 5, 1, 1, 0, 0, null, null, 0, "stockWithoutCost"]);
   assert.ok(!p.products.rows.some((x) => x[0] === id));
   const u = p.unsoldProducts.rows.find((x) => x[0] === id);
-  assert.equal(u[10], 3, "zeroQty");
+  assert.equal(u[11], 3, "zeroQty");
   assert.equal(p.totals.soldInPeriod + p.totals.unsoldInPeriod, sum.totals.products + 2);
   for (const x of p.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
   assert.ok(p.crossFileCheck.rows.some((x) => x[0] === "physicalStockCostValue"));
@@ -545,4 +546,41 @@ test("наличност на услуги: предупреждение и от
     assert.equal(Math.round((X.stockCostValue[3] - X.physicalStockCostValue[3]) * 100) / 100, 76.97);
     assert.equal(p.inventory.deadStock.rows.at(-1)[3], X.physicalStockCostValue[3], "залежалата стока е само физическата");
   } finally { m.source.stock = stock; }
+});
+
+test("наличност по обекти: магазин и склад само при потвърдено свързване; иначе предупреждение, а не „склад“", async () => {
+  const m = inproc();
+  // свързано (демо: двата магазина са с обекти 1 и 2)
+  assert.equal((await m.generate()).error, null);
+  let p = readAi(m, "crazyphone_products.json"), rep = readAi(m, "crazyphone_latest.json");
+  assert.equal(rep.scope.storeLinking, "complete");
+  assert.ok(rep.scope.objects.every((o) => o.role === "store"));
+  let X = Object.fromEntries(p.crossFileCheck.rows.map((x) => [x[0], x]));
+  for (const c of ["stockQty", "stockQtyStore", "stockQtyWarehouse"]) assert.ok(X[c]?.[1], c + " " + JSON.stringify(X[c]));
+  assert.equal(X.stockQtyWarehouse[2], 0, "демо: всички обекти са магазини");
+  assert.equal(rep.validationStatus.checks.find((c) => c.check === "storeObjectsLinked").ok, true);
+
+  // магазин без обект: обектите са unassigned, разделянето е null, предупреждение и проверка
+  const st = m.data.stores[0], obj = st.objectId;
+  st.objectId = null;
+  try {
+    assert.equal((await m.generate()).error, null);
+    p = readAi(m, "crazyphone_products.json"); rep = readAi(m, "crazyphone_latest.json");
+    assert.equal(rep.scope.storeLinking, "incomplete");
+    assert.ok(rep.scope.objects.some((o) => o.role === "unassigned"));
+    assert.ok(!rep.scope.objects.some((o) => o.role === "notStore"), "несвързаните обекти не стават склад");
+    const c = rep.validationStatus.checks.find((x) => x.check === "storeObjectsLinked");
+    assert.equal(c.ok, false);
+    assert.match(c.detail, /Настройки → Магазини/);
+    assert.equal(rep.reportState, "warnings");
+    assert.ok(rep.warnings.some((w) => /storeObjectsLinked/.test(w)));
+    const P = Object.fromEntries(p.products.cols.map((x, i) => [x, i]));
+    const goods = p.products.rows.filter((x) => x[P.kind] === "goods");
+    assert.ok(goods.every((x) => x[P.stockStore] === null && x[P.stockWarehouse] === null && x[P.stockQty] != null));
+    X = Object.fromEntries(p.crossFileCheck.rows.map((x) => [x[0], x]));
+    assert.ok(X.stockQty[1], "общото количество съвпада");
+    assert.equal(X.stockSplitByObject[1], false);
+    assert.ok(X.stockSplitByObject[2] > 0);
+    assert.equal(X.stockQtyStore, undefined);
+  } finally { st.objectId = obj; }
 });

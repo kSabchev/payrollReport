@@ -43,8 +43,9 @@ function buildSummary(r, finance) {
   const st = r.productStats ? idx(r.productStats) : null;
   const stats = new Map((r.productStats?.rows || []).map((x) => [x[0], x]));
   const stat = (id, f) => (st ? stats.get(id)?.[st[f]] ?? null : null);
-  const storeObj = new Set(r.scope.objects.filter((o) => o.role === "store").map((o) => o.id));
-  for (const s of r.scope.stores) if (s.microinvestObjectId != null) storeObj.add(s.microinvestObjectId);
+  // магазин / склад — само по потвърденото свързване (scope.objects[].role); без него разделянето е неизвестно (null)
+  const roleOf = new Map(r.scope.objects.map((o) => [o.id, o.role]));
+  const splitKnown = !r.scope.objects.some((o) => o.role === "unassigned");
   const from = r.period.from.slice(0, 7);
 
   // ---- по артикул и по месец (периодът)
@@ -63,8 +64,9 @@ function buildSummary(r, finance) {
     const m = acc(services, x[S.month]); m.qty += x[S.qty]; m.revenue += x[S.revenue];
   }
   for (const x of r.inventory.byProduct.rows) {
-    const a = stock.get(x[I.product]) || stock.set(x[I.product], { store: 0, other: 0, value: 0 }).get(x[I.product]);
-    if (storeObj.has(x[I.obj])) a.store += x[I.qty]; else a.other += x[I.qty];
+    const a = stock.get(x[I.product]) || stock.set(x[I.product], { qty: 0, store: 0, other: 0, value: 0 }).get(x[I.product]);
+    a.qty += x[I.qty];
+    if (roleOf.get(x[I.obj]) === "store") a.store += x[I.qty]; else a.other += x[I.qty];
     a.value += x[I.costValue];
   }
   for (const x of r.purchases.byProduct.rows) {
@@ -76,9 +78,9 @@ function buildSummary(r, finance) {
   // ---- артикулите
   const sold = [], unsold = [], minMax = [], returns = [], costIssues = [];
   for (const g of r.registries.products.rows) {
-    const id = g[P.id], service = g[P.kind] === "service", s = prod.get(id), k = stock.get(id) || { store: 0, other: 0, value: 0 };
-    const stockQty = q3(k.store + k.other);
-    const stockCols = service ? [null, null, null] : [q3(k.store), q3(k.other), round2(k.value)];
+    const id = g[P.id], service = g[P.kind] === "service", s = prod.get(id), k = stock.get(id) || { qty: 0, store: 0, other: 0, value: 0 };
+    const stockQty = q3(k.qty);
+    const stockCols = service ? [null, null, null, null] : [stockQty, splitKnown ? q3(k.store) : null, splitKnown ? q3(k.other) : null, round2(k.value)];
     const lastPaid = stat(id, "lastPaidSaleDate"), lastBuy = stat(id, "lastPurchaseDate"), lastBuyPrice = stat(id, "lastPurchasePrice");
     if (stat(id, "returnedQty365d")) returns.push([id, stat(id, "returnedQty365d"), stat(id, "returnedAmount365d")]);
     if (!service && (g[P.minQty] != null || g[P.normalQty] != null)) {
@@ -110,15 +112,16 @@ function buildSummary(r, finance) {
       !service && paid90 > 0 ? Math.round(stockQty / (paid90 / 90)) : null, flags.join(",") || null]);
   }
   // индексите на колоните (вижте таблиците products и unsoldProducts по-долу)
-  const SP = { kind: 4, store: 6, other: 7, value: 8, lastBuy: 9, paidQty: 11, revenue: 13, paidCost: 14, lastPaid: 20 };
-  const SU = { store: 5, other: 6, value: 7, lastPaid: 8, lastBuy: 9 };
+  const SP = { kind: 4, qty: 6, value: 9, lastBuy: 10, paidQty: 12, revenue: 14, paidCost: 15, lastPaid: 21 };
+  const SU = { qty: 5, value: 8, lastPaid: 9, lastBuy: 10 };
   sold.sort((a, b) => b[SP.revenue] - a[SP.revenue] || a[0] - b[0]);
   unsold.sort((a, b) => (b[SU.value] || 0) - (a[SU.value] || 0) || a[0] - b[0]);
 
   // ---- залежала стока (физическа, с наличност): всеки артикул в точно една група (STOCK_GROUPS), без двойно отчитане
-  const physical = [...sold.filter((p) => p[SP.kind] === "goods").map((p) => [p[0], p[SP.store], p[SP.other], p[SP.value], p[SP.lastPaid], p[SP.lastBuy]]),
-    ...unsold.filter((p) => p[SU.store] != null).map((p) => [p[0], p[SU.store], p[SU.other], p[SU.value], p[SU.lastPaid], p[SU.lastBuy]])]
-    .filter((p) => p[1] + p[2] > 0);
+  // [id, количество, 0, стойност, последна платена продажба, последна доставка]
+  const physical = [...sold.filter((p) => p[SP.kind] === "goods").map((p) => [p[0], p[SP.qty], 0, p[SP.value], p[SP.lastPaid], p[SP.lastBuy]]),
+    ...unsold.filter((p) => p[SU.qty] != null).map((p) => [p[0], p[SU.qty], 0, p[SU.value], p[SU.lastPaid], p[SU.lastBuy]])]
+    .filter((p) => p[1] > 0);
   const stockGroup = ([, , , , paid, buy]) => {
     if (buy && daysSince(buy) < RECENT_DELIVERY && (!paid || paid < buy)) return 0;
     if (!paid) return 1;
@@ -210,8 +213,8 @@ function buildSummary(r, finance) {
       sales: "Продажбите от Microinvest по месеци: revenue = goodsRevenue + servicesRevenue; paidQty — с положителна цена, zeroQty — на цена 0 (подаръци или изписване); "
         + "paidCost — себестойност на продадените с положителна цена (средна доставна цена при продажбата), zeroCost — на нулевите; grossMarginPaid = goodsRevenue − paidCost "
         + "(НЕ е печалба); paidQtyWithoutCost — без доставна цена (тогава paidCost е непълен); purchases — доставки в Microinvest.",
-      products: "Артикулите с продажби (с положителна или нулева цена) за периода, по оборот. stockStore — в обектите-магазини, stockWarehouse — в останалите обекти; "
-        + "stockValue — по средна складова цена (средна цена = stockValue / (stockStore + stockWarehouse)); lastPurchaseDate/Price — последната доставка; paidQty/zeroQty/revenue/paidCost/zeroCost — "
+      products: "Артикулите с продажби (с положителна или нулева цена) за периода, по оборот. stockQty — цялата наличност; stockStore — в обектите-магазини, stockWarehouse — в останалите обекти "
+        + "(null, ако свързването магазин — обект не е потвърдено: scope.storeLinking); stockValue — по средна складова цена (средна цена = stockValue / stockQty); lastPurchaseDate/Price — последната доставка; paidQty/zeroQty/revenue/paidCost/zeroCost — "
         + "за периода; marginPct — само при пълна себестойност; paidQty30d/90d/365d и lastPaidSaleDate — по продажбите с положителна цена (цялата история); "
         + "daysOfCover — за колко дни стига наличността при платените продажби от последните 90 дни.",
       flags: "belowMin — наличност < minQty; noPaidSale90d — има наличност, няма продажба с положителна цена за 90 дни; soldBelowCost — продадено под себестойност "
@@ -247,9 +250,9 @@ function buildSummary(r, finance) {
       deadStock: table(["group", "products", "qty", "costValue"], dead) },
     groups: table(["id", "name", "products", "unsold", "paidQty", "revenue", "paidCost", "stockValue"], groupRows),
     suppliers: table(["id", "name", "products", "qty", "value"], supplierRows),
-    products: table(["id", "code", "name", "group", "kind", "price", "stockStore", "stockWarehouse", "stockValue", "lastPurchaseDate", "lastPurchasePrice",
+    products: table(["id", "code", "name", "group", "kind", "price", "stockQty", "stockStore", "stockWarehouse", "stockValue", "lastPurchaseDate", "lastPurchasePrice",
       "paidQty", "zeroQty", "revenue", "paidCost", "zeroCost", "marginPct", "paidQty30d", "paidQty90d", "paidQty365d", "lastPaidSaleDate", "daysOfCover", "flags"], sold),
-    unsoldProducts: table(["id", "code", "name", "group", "price", "stockStore", "stockWarehouse", "stockValue", "lastPaidSaleDate", "lastPurchaseDate"], unsold),
+    unsoldProducts: table(["id", "code", "name", "group", "price", "stockQty", "stockStore", "stockWarehouse", "stockValue", "lastPaidSaleDate", "lastPurchaseDate"], unsold),
     minMax: table(["product", "minQty", "normalQty", "stock", "belowMin"], minMax),
     returns: table(["product", "returnedQty365d", "returnedAmount365d"], returns),
     costIssues: table(["product", "paidQty", "paidQtyWithoutCost", "costCoveragePct", "issue"], costIssues),

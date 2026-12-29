@@ -70,16 +70,16 @@ function buildFinanceFile(s) {
 // ---------------------------------------------------------------- crazyphone_products.json
 // Артикулите с платени продажби за периода — в products (както в краткия файл). Всички останали (без продажби или само на цена 0)
 // — в unsoldProducts, компактно: празните последни полета се изпускат.
-const UNSOLD_COLS = ["id", "code", "name", "group", "price", "stockStore", "stockWarehouse", "stockValue", "lastPurchaseDate", "lastPaidSaleDate", "zeroQty", "issues"];
-const UNSOLD_EMPTY = [, , , , , , , , null, null, 0, null]; // стойностите, които се изпускат в края на реда
+const UNSOLD_COLS = ["id", "code", "name", "group", "price", "stockQty", "stockStore", "stockWarehouse", "stockValue", "lastPurchaseDate", "lastPaidSaleDate", "zeroQty", "issues"];
+const UNSOLD_EMPTY = [, , , , , , , , , null, null, 0, null]; // стойностите, които се изпускат в края на реда
 function trimRow(row) {
   let n = row.length;
   while (n > 0 && (row[n - 1] == null || row[n - 1] === UNSOLD_EMPTY[n - 1])) n--;
   return row.slice(0, n);
 }
-function dataIssues(store, other, value) {
-  if (store == null) return null; // услуга
-  const qty = q3(store + other), list = [];
+function dataIssues(qty, value) {
+  if (qty == null) return null; // услуга
+  const list = [];
   if (qty < 0) list.push("negativeStock");
   if (qty > 0 && !value) list.push("stockWithoutCost");
   return list.join(",") || null;
@@ -91,12 +91,12 @@ function buildProductsFile(s) {
   for (const x of s.products.rows) {
     if (x[P.paidQty] !== 0 || x[P.revenue] !== 0) { sold.push(x); continue; }
     // само продажби на цена 0 (изписване или подаръци) — при артикулите без платени продажби
-    unsold.push([x[P.id], x[P.code], x[P.name], x[P.group], x[P.price], x[P.stockStore], x[P.stockWarehouse], x[P.stockValue],
-      x[P.lastPurchaseDate], x[P.lastPaidSaleDate], x[P.zeroQty], dataIssues(x[P.stockStore], x[P.stockWarehouse], x[P.stockValue])]);
+    unsold.push([x[P.id], x[P.code], x[P.name], x[P.group], x[P.price], x[P.stockQty], x[P.stockStore], x[P.stockWarehouse], x[P.stockValue],
+      x[P.lastPurchaseDate], x[P.lastPaidSaleDate], x[P.zeroQty], dataIssues(x[P.stockQty], x[P.stockValue])]);
   }
   for (const x of s.unsoldProducts.rows) {
-    unsold.push([x[U.id], x[U.code], x[U.name], x[U.group], x[U.price], x[U.stockStore], x[U.stockWarehouse], x[U.stockValue],
-      x[U.lastPurchaseDate], x[U.lastPaidSaleDate], 0, dataIssues(x[U.stockStore], x[U.stockWarehouse], x[U.stockValue])]);
+    unsold.push([x[U.id], x[U.code], x[U.name], x[U.group], x[U.price], x[U.stockQty], x[U.stockStore], x[U.stockWarehouse], x[U.stockValue],
+      x[U.lastPurchaseDate], x[U.lastPaidSaleDate], 0, dataIssues(x[U.stockQty], x[U.stockValue])]);
   }
   const V = UNSOLD_COLS.indexOf("stockValue");
   unsold.sort((a, b) => (b[V] || 0) - (a[V] || 0) || a[0] - b[0]);
@@ -112,13 +112,27 @@ function buildProductsFile(s) {
     // в редовете е само физическата стока; наличността на артикули-услуги (вид 3) е отделно, в inventory.totals
     ["physicalStockCostValue", kindValue("goods"), round2(sum(sold, P.stockValue) + sum(unsold, V))],
     ["stockCostValue", latestOf("stockCostValue"), round2(sum(sold, P.stockValue) + sum(unsold, V) + kindValue("service"))],
-  ].map(([c, a, b]) => [c, a != null && Math.abs(a - b) < 0.005, a, b, a == null ? null : round2(b - a)]);
+  ];
+  // разпределението на физическата наличност по обекти: магазин (role store) и склад (notStore) = пълния файл (inventory.totals)
+  const role = new Map(s.scope.objects.map((o) => [o.id, o.role]));
+  const goodsQty = (f) => q3(s.inventory.totals.rows.filter((x) => x[T.kind] === "goods" && f(role.get(x[T.obj]))).reduce((a, x) => a + x[T.qty], 0));
+  const UQ = UNSOLD_COLS.indexOf("stockQty"), US = UNSOLD_COLS.indexOf("stockStore"), UW = UNSOLD_COLS.indexOf("stockWarehouse");
+  const qsum = (pi, ui) => q3(sold.reduce((a, x) => a + (x[pi] || 0), 0) + unsold.reduce((a, x) => a + (x[ui] || 0), 0));
+  cross.push(["stockQty", goodsQty(() => true), qsum(P.stockQty, UQ)]);
+  const unassigned = goodsQty((r) => r === "unassigned" || r == null);
+  if (!s.scope.objects.some((o) => o.role === "unassigned")) {
+    cross.push(["stockQtyStore", goodsQty((r) => r === "store"), qsum(P.stockStore, US)],
+      ["stockQtyWarehouse", goodsQty((r) => r === "notStore"), qsum(P.stockWarehouse, UW)]);
+  }
+  const checks = cross.map(([c, a, b]) => [c, a != null && Math.abs(a - b) < 0.005, a, b, a == null ? null : round2(b - a)]);
+  // без потвърдено свързване: наличността не е разделена на магазин и склад — видимо, не се смята за склад
+  if (unassigned) checks.push(["stockSplitByObject", false, unassigned, null, null]);
   const { stockType, minMax, stockAge, cost, zeroPrice, vat } = s.notes;
 
   return {
     ...header(s, "Анализ на артикулите: наличност в магазин и склад, продажби с положителна и с нулева цена, себестойност, марж, търсене, зареждане, "
       + "залежала стока, групи, доставчици. Финансите са в crazyphone_finance.json, подробностите по месеци и обекти — в crazyphone_latest.json."),
-    crossFileCheck: table(["check", "ok", "latest", "products", "diff"], cross),
+    crossFileCheck: table(["check", "ok", "latest", "products", "diff"], checks),
     dataCoverage: s.dataCoverage, scope: s.scope,
     notes: { stockType, minMax, stockAge, cost, zeroPrice, vat },
     fields: {
@@ -126,13 +140,16 @@ function buildProductsFile(s) {
       products: "Артикулите с продажби с положителна цена за периода, по оборот. " + s.fields.products.replace(/^Артикулите с продажби[^.]*\.\s*/, ""),
       flags: s.fields.flags,
       unsoldProducts: "Всички останали артикули — без продажби с положителна цена за периода (products + unsoldProducts = всички артикули, без повторение), "
-        + "по стойност на наличността. Редовете са съкратени: липсващите последни полета означават lastPurchaseDate/lastPaidSaleDate — неизвестна "
+        + "по стойност на наличността. stockQty — цялата наличност; stockStore/stockWarehouse — null, ако свързването магазин — обект не е потвърдено. Редовете са съкратени: липсващите последни полета означават lastPurchaseDate/lastPaidSaleDate — неизвестна "
         + "(няма в историята), zeroQty — 0, issues — няма. zeroQty — изписани на цена 0 за периода. issues — проблеми в данните: negativeStock, "
         + "stockWithoutCost (наличност със стойност 0). Услугите са с наличност null. lastPurchaseDate спрямо lastPaidSaleDate показва "
         + "дали стоката е залежала или наскоро доставена (не е възраст на наличността).",
       minMax: s.fields.minMax, returns: s.fields.returns, costIssues: s.fields.costIssues, deadStock: s.fields.deadStock,
       groups: s.fields.groups + " Тук products включва и артикулите само с продажби на цена 0.",
-      crossFileCheck: "Сверка с пълния файл от същата снимка: latest — стойността там, products — тук. physicalStockCostValue — сборът на stockValue "
+      crossFileCheck: "Сверка с пълния файл от същата снимка: latest — стойността там, products — тук. stockQty, stockQtyStore, stockQtyWarehouse — "
+        + "количествата по артикули = наличността по обекти в inventory.totals (магазин — role store, склад — role notStore). stockSplitByObject (ok false) — "
+        + "свързването магазин — обект не е потвърдено (scope.storeLinking incomplete): latest е количеството в обекти unassigned, които не са разделени "
+        + "на магазин и склад. physicalStockCostValue — сборът на stockValue "
         + "в products и unsoldProducts (само физическа стока); stockCostValue — заедно с наличността на артикулите-услуги (inventory.totals, kind service), "
         + "която в редовете е null.",
     },

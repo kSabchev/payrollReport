@@ -281,6 +281,17 @@ function revenueReconciliation(from, to, freshRows, sections) {
   };
 }
 
+// Ролята на обект от Microinvest за наличността: store — свързан с магазин; notStore — не е свързан, а всички магазини
+// са свързани (склад или друг обект); unassigned — има магазин без обект, свързването не е потвърдено
+function storeLinking() {
+  const missing = data.stores.filter((s) => s.objectId == null).map((s) => `„${s.name}“`);
+  return { complete: !missing.length, missing };
+}
+function objectRole(id) {
+  if (data.stores.some((s) => s.objectId != null && Number(s.objectId) === Number(id))) return "store";
+  return storeLinking().complete ? "notStore" : "unassigned";
+}
+
 function reconcile(stores, allMonths, from, to, warnings) {
   const checks = [];
   const multi = data.stores.length > 1;
@@ -430,7 +441,14 @@ async function buildAiReport(user = null, now = new Date()) {
     || Math.abs(total(m.expenses.byType) - m.expenses.total) > 0.011).map((m) => `${st.name} ${m.month}`));
   const expCheck = { check: "expensesByColumnEqualTotal", ok: !expDiffs.length, detail: expDiffs.length
     ? `Сборът на разходите по колони или по тип не съвпада с общия: ${expDiffs.join(", ")}.` : "Разходите по колони и по тип дават общата сума за всеки месец." };
-  const checks = [...reconciliation.checks, ...v2.checks, corrCheck, revCheck, completeCheck, expCheck];
+  // Свързване магазин — обект в Microinvest: без него наличността не може да се раздели на магазин и склад
+  const linking = storeLinking();
+  const linkCheck = { check: "storeObjectsLinked", ok: linking.complete, detail: linking.complete
+    ? "Всеки магазин е свързан с обект в Microinvest — наличността е разделена на магазин (stockStore) и склад (stockWarehouse)."
+    : `Магазин без обект в Microinvest: ${linking.missing.join(", ")}. Наличността НЕ е разделена на магазин и склад (stockStore и stockWarehouse `
+      + "са null, общото количество е в stockQty, по обекти — в inventory.totals). Настройва се в приложението: Настройки → Магазини → обект." };
+  if (!linkCheck.ok) warnings.push(`Проверка ${linkCheck.check}: ${linkCheck.detail}`);
+  const checks = [...reconciliation.checks, ...v2.checks, corrCheck, revCheck, linkCheck, completeCheck, expCheck];
   const failed = checks.filter((c) => !c.ok && !c.informational).map((c) => c.check);
   const db = dbStatus();
   const lastFetch = Math.max(0, ...stores.map((s) => Date.parse(s.freshness.lastSuccessfulMicroinvestFetch || 0) || 0));
@@ -466,9 +484,11 @@ async function buildAiReport(user = null, now = new Date()) {
     dataCoverage: { period: { from, to }, ...v2.coverage },
     scope: {
       stores: data.stores.map((s) => ({ id: s.id, name: s.name, microinvestObjectId: s.objectId ?? null })),
-      objects: catalog.objects.map((o) => ({ id: o.id, name: o.name,
-        role: data.stores.some((s) => s.objectId != null && Number(s.objectId) === Number(o.id)) ? "store" : "notStore" })),
-      note: "Обекти в Microinvest: store — свързан с магазин в приложението; notStore — склад или друг обект (наличността му е „в склада“).",
+      storeLinking: linking.complete ? "complete" : "incomplete",
+      objects: catalog.objects.map((o) => ({ id: o.id, name: o.name, role: objectRole(o.id) })),
+      note: "Обекти в Microinvest: store — свързан с магазин в приложението; notStore — не е свързан с магазин, а всички магазини са свързани "
+        + "(склад или друг обект — наличността му е в stockWarehouse); unassigned — има магазин без обект в Microinvest, свързването не е потвърдено "
+        + "и не се знае кой обект е магазин и кой склад: stockStore и stockWarehouse са null, общото количество е в stockQty.",
     },
     notes: {
       stockType: "Класификацията на артикулите като оборотни или стратегически не е налична (Microinvest няма такова поле). Стратегическите покупки се виждат "
