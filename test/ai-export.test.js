@@ -204,22 +204,27 @@ test("сигурност: проверката спира записа при з
   assert.equal(redact("ЕГН 8001011234").text, "ЕГН [ЕГН/номер]");
 });
 
-test("актуалност: без връзка с Microinvest файлът се записва, но е отбелязан като неактуален", async () => {
+test("актуалност: без връзка с Microinvest последните валидни файлове остават, а статусът казва, че обновяването не е успяло", async () => {
+  const old = JSON.stringify({ snapshotId: "old" });
   const s3 = await startServer({ env: { AI_EXPORT_DIR: "ai", AI_EXPORT_TIME: PASSED, AI_EXPORT_MONTHS: "1" },
-    files: { "data.json": path.join(ROOT, "data-demo.json") } });
+    files: { "data.json": path.join(ROOT, "data-demo.json"), "ai/crazyphone_latest.json": old, "ai/crazyphone_summary.json": old } });
   try {
     await s3.request("POST", "/api/setup", { username: "admin", password: "secret123" });
     const g = await s3.request("POST", "/api/ai-export", {});
-    assert.equal(g.status, 200, g.text);
-    assert.equal(g.json.aiExport.microinvestOk, false);
-    const r = JSON.parse(fs.readFileSync(path.join(s3.dir, "ai", "crazyphone_latest.json"), "utf8"));
-    assert.equal(r.freshness.microinvestRefreshOk, false);
-    assert.match(r.freshness.microinvestRefreshError, /не е настроена/);
-    assert.equal(r.freshness.stale, true);
-    assert.ok(r.stores.every((st) => st.freshness.stale));
-    assert.ok(r.warnings.some((w) => /не са обновени от Microinvest/.test(w)));
-    // данни за вход няма във файла
-    const json = fs.readFileSync(path.join(s3.dir, "ai", "crazyphone_latest.json"), "utf8");
+    assert.notEqual(g.status, 200);
+    assert.match(g.json.error, /не е обновен.*не е настроена/);
+    // файловете не са заменени
+    assert.equal(fs.readFileSync(path.join(s3.dir, "ai", "crazyphone_latest.json"), "utf8"), old);
+    assert.equal(fs.readFileSync(path.join(s3.dir, "ai", "crazyphone_summary.json"), "utf8"), old);
+    // статусът: последният опит е неуспешен, данните са остарели
+    const st = JSON.parse(fs.readFileSync(path.join(s3.dir, "ai", "crazyphone_status.json"), "utf8"));
+    assert.equal(st.lastAttemptOk, false);
+    assert.equal(st.lastAttemptError, "microinvest-connection"); // само вид, без технически подробности
+    assert.ok(!JSON.stringify(st).includes("MI_SQL") && !JSON.stringify(st).includes(s3.dir.replace(/\\/g, "\\\\")));
+    assert.equal(st.stale, true);
+    assert.ok(st.lastAttemptAt);
+    // данни за вход няма в статуса
+    const json = JSON.stringify(st);
     const d = JSON.parse(fs.readFileSync(path.join(s3.dir, "data.json"), "utf8"));
     for (const u of d.users) { assert.ok(!json.includes(u.hash)); assert.ok(!json.includes(u.username)); }
     for (const id of Object.keys(d.sessions)) assert.ok(!json.includes(id));

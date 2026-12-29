@@ -11,7 +11,8 @@
     "start": "node server.js",
     "demo": "node -e \"process.env.MOCK='1';require('./server.js')\"",
     "test": "node --test test/*.test.js",
-    "discover": "node scripts/discover-microinvest.js"
+    "discover": "node scripts/discover-microinvest.js",
+    "ai-check": "node scripts/ai-check.js"
   },
   "dependencies": {
     "mssql": "^11.0.2"

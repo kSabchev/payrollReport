@@ -53,6 +53,13 @@ function expenseTypesHelp() {
 
 // ------------------------------------------------------------ AI отчет (JSON за анализ)
 const kb = (n) => (n >= 1e6 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`);
+// Файловете на AI отчета (всички от една снимка на данните)
+const AI_FILES = [["finance", "финанси"], ["products", "артикули"], ["latest", "пълен"], ["summary", "кратък, временно"]];
+function aiFiles(files) {
+  if (!files) return "";
+  const list = AI_FILES.filter(([k]) => files[k]).map(([k, label]) => `${esc(files[k].name)} (${label}, ${kb(files[k].bytes)})`);
+  return list.length ? "; файлове: " + list.join(", ") : "";
+}
 function aiExportSettings() {
   const x = S.meta.aiExport;
   if (!x) return "";
@@ -62,15 +69,48 @@ function aiExportSettings() {
     <p class="help">Файл с разходите (с описанията от „Разни“), приходите по колони, артикулите, наличностите, продажбите и доставките
       по артикул за последните ${x.months} месеца, за анализ с друга програма (напр. ChatGPT или Claude). Преди запис продажбите се
       обновяват от Microinvest, сборът на магазините се сверява с общия, а телефони, имейли и други лични данни в описанията се скриват.
-      Обновява се всеки ден в ${esc(x.time)} и с бутона. Пълният файл: <strong>${esc(x.file)}</strong>${x.bytes ? ` (${kb(x.bytes)})` : ""};
-      кратката версия (по-малко токени): <strong>${esc(x.summaryFile)}</strong>${x.summaryBytes ? ` (${kb(x.summaryBytes)})` : ""}.
+      Обновява се всеки ден в ${esc(x.time)} и с бутона. Папка: <strong>${esc(x.dir)}</strong>${aiFiles(x.files)}.
       ${when ? `Последно обновен: ${esc(when)}` : "Още не е създаден."}
       <span class="muted">Папката, часът и броят месеци се сменят в .env (AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS).</span></p>
-    ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}</p>` : ""}
+    ${x.error ? `<p class="err">Последното обновяване не успя: ${esc(x.error)}. Остават последните успешни файлове; това пише и в crazyphone_status.json.</p>` : ""}
+    ${correctionsBlock(x.corrections)}
     ${!x.error && x.microinvestOk === false ? `<p class="err">При последното обновяване продажбите не бяха изтеглени от Microinvest — във файла са запазените${x.lastFetch ? ` (от ${esc(new Date(x.lastFetch).toLocaleString("bg-BG"))})` : ""}.</p>` : ""}
     <div class="actions" style="justify-content:flex-start;margin-top:0"><button class="ghost" data-aiexport ${x.running ? "disabled" : ""}>Обнови AI отчет</button>
       <span id="aiExportMsg" class="muted">${x.running ? "Обновява се…" : ""}</span></div>`;
 }
+
+// Корекции в Microinvest на вече изтеглени продажби — показват се и се прилагат само с потвърждение
+function correctionsBlock(c) {
+  if (!c?.all) return "";
+  const money = (v) => v.toLocaleString("bg-BG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rc = c.reclassifications || { count: 0, days: 0 };
+  const rows = c.list.map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.columnName)}${r.group ? ` <span class="muted">(${esc(r.group)})</span>` : ""}</td>
+    <td class="num">${money(r.old)}</td><td class="num">${money(r.new)}</td><td class="num">${money(r.diff)}</td>
+    <td>${r.kind === "reclassification" ? "прекласифициране" : "корекция"}${r.manualValueKept ? "; ръчна стойност — остава" : ""}</td></tr>`).join("");
+  const parts = [];
+  if (c.count) parts.push(`<p class="err">Microinvest е променил вече изтеглени продажби: ${c.count} ${c.count === 1 ? "ред" : "реда"} в ${c.days} ${c.days === 1 ? "ден" : "дни"},
+      общо ${money(c.total)}. В приложението са още старите стойности.</p>`);
+  if (rc.count) parts.push(`<p class="help">Прекласифициране между групи артикули: ${rc.count} ${rc.count === 1 ? "ред" : "реда"} в ${rc.days} ${rc.days === 1 ? "ден" : "дни"}
+      — приходите по ден и по колона не се променят.</p>`);
+  return `${parts.join("")}
+    <details><summary>Разликите</summary><div class="tablewrap" style="max-height:320px;min-height:0">
+      <table><thead><tr><th>Ден</th><th>Колона (група)</th><th>Сега</th><th>В Microinvest</th><th>Разлика</th><th>Вид</th></tr></thead><tbody>${rows}</tbody></table>
+      ${c.truncated ? `<p class="muted">Показани са първите ${c.list.length}.</p>` : ""}</div></details>
+    <div class="actions" style="justify-content:flex-start;margin-top:6px"><button class="ghost" data-applycorrections>Приеми промените</button></div>`;
+}
+
+document.addEventListener("click", async (e) => {
+  if (!e.target.closest("[data-applycorrections]")) return;
+  const c = S.meta.aiExport?.corrections;
+  if (!confirm(`Да запиша ли продажбите от Microinvest (${c?.all} реда: корекции ${c?.count}, разлика ${c?.total}; прекласифициране ${c?.reclassifications?.count ?? 0})? Преди това се прави резервно копие. `
+    + "Ръчно въведените приходи, разходите и бюджетите не се променят.")) return;
+  try {
+    const r = await api("/api/sales-corrections/apply", {});
+    S.meta.aiExport = r.aiExport;
+    render(); load();
+    aiExportNote("Промените са записани. Обновете AI отчета, за да влязат и в него.");
+  } catch (err) { alert(err.message); }
+});
 
 // Резултатът: до бутона в Настройки, иначе (бутонът над таблицата) — в известие долу
 function aiExportNote(text, isErr) {

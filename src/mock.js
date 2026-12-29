@@ -1,5 +1,5 @@
 // Демо данни (MOCK=1): същият интерфейс като базата на Microinvest, без база.
-const { parse, daysBetween, round2 } = require("./util");
+const { fmt, parse, daysBetween, round2 } = require("./util");
 const { data } = require("./data");
 
 const MOCK_GROUPS = [
@@ -86,11 +86,13 @@ Object.assign(mockSource, {
       for (const o of MOCK_OBJECTS) {
         for (const l of mockLines(day, o.id)) {
           const key = `${periodOf(day, by)}|${o.id}|${l.goodId}`;
-          const r = rows.get(key) || { period: periodOf(day, by), objectId: o.id, goodId: l.goodId, qtty: 0, amount: 0, cost: 0, freeQtty: 0, noCostQtty: 0 };
+          const r = rows.get(key) || { period: periodOf(day, by), objectId: o.id, goodId: l.goodId, qtty: 0, amount: 0, cost: 0, freeQtty: 0, noCostQtty: 0,
+            zeroCost: 0, paidNoCostQtty: 0 };
           const it = itemById.get(l.goodId);
           r.qtty += l.qtty; r.amount += l.amount; r.cost += l.qtty * vat(it.cost);
-          if (!l.amount) r.freeQtty += l.qtty;
+          if (!l.amount) { r.freeQtty += l.qtty; r.zeroCost += l.qtty * vat(it.cost); }
           if (!it.cost) r.noCostQtty += l.qtty;
+          if (!it.cost && l.amount) r.paidNoCostQtty += l.qtty;
           rows.set(key, r);
         }
       }
@@ -133,6 +135,39 @@ Object.assign(mockSource, {
     return { objectId: o.id, goodId: it.id, qtty, value: qtty * vat(it.cost) };
   }).filter((r) => r.qtty)),
   suppliers: async () => MOCK_SUPPLIERS,
+  // По артикул: последни продажби, продажби за 30/90/365 дни, връщания, последна доставка (демо: от 2 години назад)
+  async productStats(to) {
+    const t = parse(to), from = fmt(new Date(t.getFullYear() - 2, t.getMonth(), t.getDate()));
+    const ago = (n) => fmt(new Date(t.getFullYear(), t.getMonth(), t.getDate() - n));
+    const [d30, d90, d365] = [ago(29), ago(89), ago(364)];
+    const st = new Map();
+    const get = (id) => st.get(id) || st.set(id, { goodId: id, lastSale: null, lastPaidSale: null, paid30: 0, paid90: 0, paid365: 0, zero365: 0,
+      zeroCost365: 0, returned365: 0, returnedAmount365: 0, lastPurchase: null, lastPurchasePrice: null }).get(id);
+    for (const day of daysBetween(from, to)) {
+      for (const o of MOCK_OBJECTS) {
+        for (const l of mockLines(day, o.id)) {
+          const x = get(l.goodId), it = itemById.get(l.goodId);
+          x.lastSale = day;
+          if (l.amount) {
+            x.lastPaidSale = day;
+            if (day >= d30) x.paid30 += l.qtty;
+            if (day >= d90) x.paid90 += l.qtty;
+            if (day >= d365) x.paid365 += l.qtty;
+          } else if (day >= d365) { x.zero365 += l.qtty; x.zeroCost365 += l.qtty * vat(it.cost); }
+        }
+      }
+      for (const m of mockMoves(day)) {
+        const x = get(m.goodId);
+        if (m.operType === 1) { x.lastPurchase = day; x.lastPurchasePrice = m.value / m.qtty; }
+        if (m.operType === 34 && day >= d365) { x.returned365 += m.qtty; x.returnedAmount365 += m.amount; }
+      }
+    }
+    return [...st.values()];
+  },
+  possibleDuplicates: async () => [],
+  // демо: историята е от 2 години назад (както в productStats)
+  historyStart: async () => { const t = new Date(); return fmt(new Date(t.getFullYear() - 2, t.getMonth(), t.getDate())); },
+  permissions: async () => ({ db: { sysadmin: 0, dbOwner: 0, dbDataWriter: 0, dbDdlAdmin: 0 }, objects: [] }),
 });
 
 module.exports = { mockSource };

@@ -9,6 +9,7 @@ const { connectionInfo, dbStatus, checkConnection, source, fromDb, catalog, load
 const { computeStats } = require("../stats");
 const { exportReport } = require("../export");
 const aiExport = require("../ai-export");
+const { applyCorrections } = require("../sales-corrections");
 
 const checkPeriod = (from, to) => { if (!isDate(from) || !isDate(to) || from > to) throw new Error("Невалиден период"); };
 const live = require("../live");
@@ -85,6 +86,12 @@ module.exports = {
     const st = await aiExport.generate(user);
     if (st.error) throw new Error("AI отчетът не е обновен: " + st.error);
     return { aiExport: st };
+  },
+
+  // Корекции в Microinvest на вече изтеглени продажби: прилагат се само с потвърждение (бутон в Настройки)
+  "POST /api/sales-corrections/apply": async (_, __, user) => {
+    await applyCorrections(user);
+    return { aiExport: aiExport.aiExportStatus() };
   },
 
   // Проверка на връзката с базата сега (бутон „Опитай отново“)

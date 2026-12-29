@@ -6,7 +6,8 @@ const HIST_KINDS = [["", "Всички"], ["change", "Промени"], ["sync",
 const WHAT = { sales: "Продажби по групи", groups: "Групи артикули", objects: "Обекти", detail: "Артикули за ден", top: "Най-продавани артикули",
   "ai-goods": "AI отчет: артикули", "ai-stock": "AI отчет: наличности", "ai-sales": "AI отчет: продажби по артикули",
   "ai-sales-daily": "AI отчет: продажби по дни", "ai-moves": "AI отчет: доставки и трансфери", "ai-documents": "AI отчет: документи",
-  "ai-suppliers": "AI отчет: доставчици" };
+  "ai-suppliers": "AI отчет: доставчици", "ai-product-stats": "AI отчет: показатели по артикул", "ai-duplicates": "AI отчет: възможни дублирани редове", "ai-history-start": "AI отчет: начало на историята",
+  "sales-full": "Продажби за целия период (проверка за корекции)" };
 
 function historyFrame() {
   return `<div class="history-bar"><div class="seg" role="group" aria-label="Вид">
