@@ -1,6 +1,5 @@
-// AI отчет — кратък файл (crazyphone_summary.json), за ежедневните и месечните анализи с малко токени.
-// ВРЕМЕННО, за обратна съвместимост: заменен е от crazyphone_finance.json и crazyphone_products.json (ai-tiers.js,
-// които се строят от него), и ще бъде премахнат след проверката им.
+// AI отчет — междинно обобщение (не се записва като файл): от него ai-tiers.js строи crazyphone_finance.json
+// и crazyphone_products.json. До v2.1 се записваше като crazyphone_summary.json.
 // Строи се от пълния отчет и финансовата част (ai-finance.js) — от една и съща снимка на данните (snapshotId),
 // без нови заявки към базата. Пълният файл е за подробни проверки.
 // - finance: приходи по направления, разходи, бюджет, остатъци, превишения, оборотни пари; последните 30 дни по дни;
@@ -193,7 +192,6 @@ function buildSummary(r, finance) {
     schemaVersion: r.schemaVersion,
     snapshotId: r.snapshotId,
     reportState: r.reportState,
-    deprecated: "Временен файл за обратна съвместимост — ще бъде премахнат. Използвайте crazyphone_finance.json (финанси) и crazyphone_products.json (артикули).",
     about: "Кратка версия на crazyphone_latest.json — същата снимка на данните (snapshotId), обобщена за ежедневни и месечни анализи. "
       + "Подробностите по дни, обекти и месеци за всеки артикул са в пълния файл. Статусът на последното обновяване: crazyphone_status.json.",
     files: { finance: "crazyphone_finance.json", products: "crazyphone_products.json", latest: "crazyphone_latest.json", status: "crazyphone_status.json" },

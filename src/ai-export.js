@@ -10,9 +10,8 @@
 // - сумите са с обяснение какво НЕ са (оборот, а не печалба; остатъкът не е свободни пари);
 // - в текстовете се скриват телефони, имейли, ЕГН, IBAN и номера на карти, а целият файл се
 //   проверява за пароли, сесии и ключове. Ако такива има, файлът не се записва.
-// Заедно с него се записват crazyphone_finance.json и crazyphone_products.json (ai-tiers.js) и временно
-// кратката версия crazyphone_summary.json (ai-summary.js, с финансите от ai-finance.js) — всички от една и съща
-// снимка на данните (snapshotId).
+// Заедно с него се записват crazyphone_finance.json и crazyphone_products.json (ai-tiers.js, през обобщението
+// от ai-summary.js и финансите от ai-finance.js) — всички от една и съща снимка на данните (snapshotId).
 // Версия 2.0 добавя данни по артикули (ai-products.js): справочници, наличности, продажби и доставки
 // по артикул, трансфери. Версия 2.1: продажбите за целия период се изтеглят наново и разликите със
 // запазените се показват (sales-corrections.js), без да се записват.
@@ -29,12 +28,11 @@ const { sd, storeParam, objectIdsOf, refreshFloat, buildReport, planFor } = requ
 const { productSections, PRODUCT_FIELDS } = require("./ai-products");
 const { buildSummary } = require("./ai-summary");
 const { buildFinance } = require("./ai-finance");
-const { buildFinanceFile, buildProductsFile, reportState, REPORT_STATE, FILES } = require("./ai-tiers");
+const { buildFinanceFile, buildProductsFile, reportState, REPORT_STATE, FILES, REMOVED_FILES } = require("./ai-tiers");
 const { detectCorrections, correctionsStatus } = require("./sales-corrections");
 const crypto = require("crypto");
 
 const FILE = FILES.latest;
-const SUMMARY_FILE = FILES.summary; // кратката версия (ai-summary.js) — временно, за обратна съвместимост
 const SCHEMA_VERSION = "2.1";
 const STATUS_FILE = FILES.status; // малък файл: последен опит, последно успешно, грешка, snapshotId
 const TOP_PERIOD = 30;   // най-продавани за целия период
@@ -563,8 +561,8 @@ function generate(user = null) {
       const json = toJson(report);
       securityCheck(report, json);
       const finance = buildFinance(report.period, redact, new Date(), correctionsStatus(100000).list);
-      const summary = buildSummary(report, finance);
-      const out = { latest: [report, json], summary: [summary, toJson(summary, true)] };
+      const summary = buildSummary(report, finance); // междинно обобщение — не се записва
+      const out = { latest: [report, json] };
       for (const [k, build] of [["finance", buildFinanceFile], ["products", buildProductsFile]]) {
         const x = build(summary);
         out[k] = [x, toJson(x, true)];
@@ -575,6 +573,7 @@ function generate(user = null) {
       const files = Object.entries(out).map(([k, [, text]]) => [path.join(AI_EXPORT_DIR, FILES[k]), text]);
       for (const [file, text] of files) await fsp.writeFile(file + ".tmp", text);
       for (const [file] of files) await fsp.rename(file + ".tmp", file);
+      for (const name of REMOVED_FILES) await fsp.rm(path.join(AI_EXPORT_DIR, name), { force: true });
       if (state.error) logHistory({ kind: "change", action: "ai-export-restored", text: "AI отчетът се обновява отново" });
       const fileInfo = (name, text) => ({ name, snapshotId: report.snapshotId, bytes: Buffer.byteLength(text),
         sha256: crypto.createHash("sha256").update(text).digest("hex") });
@@ -640,7 +639,7 @@ async function writeStatus() {
     },
     howToVerify: [
       "1. Използвайте само файлове, чийто snapshotId е същият като snapshotId тук. Финансите: crazyphone_finance.json; артикулите: "
-        + "crazyphone_products.json; подробно: crazyphone_latest.json. crazyphone_summary.json е временен (за обратна съвместимост).",
+        + "crazyphone_products.json; подробно: crazyphone_latest.json.",
       "2. Ако snapshotId във файл е различен (или bytes/sha256 не съвпадат с files тук) — файлът още се синхронизира (NAS → Google Drive) или е от друго "
         + "обновяване. НЕ комбинирайте файлове с различен snapshotId; изчакайте и проверете отново.",
       "3. stale = true или state = last-attempt-failed — данните са от lastSuccessAt; кажете го при анализа. state = no-valid-report — няма данни за анализ.",
@@ -691,7 +690,6 @@ function startAiExport() {
 
 function aiExportStatus() {
   return { enabled: !!AI_EXPORT_DIR, dir: AI_EXPORT_DIR, file: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, FILE) : null,
-    summaryFile: AI_EXPORT_DIR ? path.join(AI_EXPORT_DIR, SUMMARY_FILE) : null, summaryBytes: state.files?.summary?.bytes ?? null,
     files: state.files ?? null, reportState: state.reportState ?? null,
     time: AI_EXPORT_TIME, months: AI_EXPORT_MONTHS, at: state.at, error: state.error, warnings: state.warnings ?? null,
     microinvestOk: state.microinvestOk ?? null, snapshotId: state.snapshotId ?? null, corrections: correctionsStatus(), bytes: state.bytes ?? null, lastFetch: state.lastFetch ?? null, running: !!state.running };

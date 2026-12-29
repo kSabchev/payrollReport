@@ -20,7 +20,7 @@ test("ai-check: само четене, всички файлове от една
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /заявки в кода: само SELECT/);
     assert.match(r.stdout, /няма права за запис/);
-    for (const k of ["latest", "summary", "finance", "products"]) assert.match(r.stdout, new RegExp(`ok  ${k}\\s+snapshotId, размер и sha256`));
+    for (const k of ["latest", "finance", "products"]) assert.match(r.stdout, new RegExp(`ok  ${k}\\s+snapshotId, размер и sha256`));
     assert.doesNotMatch(r.stdout, /\bНЕ  /, "всички проверки и сверки са ok");
     assert.match(r.stdout, /Корекции в Microinvest \(НЕ са приложени\)/);
     // второто изпълнение (симулирано прекъсване): файловете остават, статусът сочи последната валидна снимка
@@ -30,7 +30,7 @@ test("ai-check: само четене, всички файлове от една
     assert.ok(!r.stdout.includes(os.homedir()) && !r.stdout.includes(dir), "без пътища");
     assert.deepEqual(fs.readFileSync(data), before, "данните не са променени");
     assert.deepEqual(fs.readdirSync(out).sort(), ["crazyphone_finance.json", "crazyphone_latest.json", "crazyphone_products.json",
-      "crazyphone_status.json", "crazyphone_summary.json"]);
+      "crazyphone_status.json"]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

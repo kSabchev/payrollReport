@@ -24,7 +24,7 @@ const out = path.resolve(arg("--out", path.join(ROOT, "ai-check-out")));
 const child = process.argv.includes("--child");
 const offline = process.argv.includes("--offline");
 const mock = process.argv.includes("--mock"); // само за проверка на скрипта: демо данни вместо базата
-const FILES = ["crazyphone_status.json", "crazyphone_finance.json", "crazyphone_products.json", "crazyphone_latest.json", "crazyphone_summary.json"];
+const FILES = ["crazyphone_status.json", "crazyphone_finance.json", "crazyphone_products.json", "crazyphone_latest.json"];
 const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 const inside = (p, dir) => { const r = path.relative(dir, p); return !r.startsWith("..") && !path.isAbsolute(r); };
 
@@ -95,7 +95,7 @@ function scrub(text) {
     const status = json("crazyphone_status.json");
     const unchanged = FILES.slice(1).every((f) => before[f] && read(f)?.equals(before[f]));
     console.log(st.error ? "Обновяването не успя (очаквано)." : "ВНИМАНИЕ: обновяването успя, а не трябваше.");
-    console.log(`Файловете (finance, products, latest, summary) са непроменени: ${unchanged ? "да" : "НЕ"}`);
+    console.log(`Файловете (finance, products, latest) са непроменени: ${unchanged ? "да" : "НЕ"}`);
     console.log(`Статус: state=${status?.state}, lastAttemptOk=${status?.lastAttemptOk}, lastAttemptError=${status?.lastAttemptError}, stale=${status?.stale}, `
       + `snapshotId=${status?.snapshotId} (последната валидна снимка)`);
     process.exit(0);
@@ -127,7 +127,7 @@ function scrub(text) {
   const ms = Date.now() - t0;
   if (st.error) { console.error(`\nОбновяването НЕ успя: ${st.error}`); process.exit(2); }
   const status = json("crazyphone_status.json"), latest = json("crazyphone_latest.json"), fin = json("crazyphone_finance.json"),
-    prod = json("crazyphone_products.json"), summary = json("crazyphone_summary.json");
+    prod = json("crazyphone_products.json");
 
   // времето на заявките (от историята в копието)
   const today = new Date().toISOString().slice(0, 10);
@@ -155,7 +155,7 @@ function scrub(text) {
     const buf = read(f.name), ok = buf && JSON.parse(buf).snapshotId === status.snapshotId && buf.length === f.bytes && sha(buf) === f.sha256;
     console.log(`  ${ok ? "ok " : "НЕ "} ${k.padEnd(8)} snapshotId, размер и sha256 = статуса`);
   }
-  for (const [name, x] of [["finance", fin], ["products", prod], ["summary", summary]]) {
+  for (const [name, x] of [["finance", fin], ["products", prod]]) {
     for (const r of x.crossFileCheck.rows) console.log(`  ${r[1] ? "ok " : "НЕ "} ${name}.${r[0]}: latest ${r[2]}, ${name} ${r[3]}, разлика ${r[4]}`);
   }
 
