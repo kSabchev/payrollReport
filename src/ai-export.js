@@ -220,7 +220,8 @@ function freshnessFor(st, from, to, now) {
 // Сборът на магазините = общият отчет; всеки магазин с отделен обект; продажби от обекти без магазин
 // Разликата между приходите в приложението и продажбите в Microinvest (salesByProduct), по месеци и по източници.
 // НЕ се изравнява: всяка съставка се смята отделно от данните, а каквото остане, е unexplained.
-//   microinvestSales − appRevenue = otherObjects + unmappedGroups + pendingSalesChanges + rounding − manualRevenue + unexplained
+//   microinvestSales − appRevenue = otherObjects + unmappedGroups + pendingSalesChanges + roundingStoredSales + roundingDailyColumns
+//                                   + roundingProductRows − manualRevenue + unexplained
 const q3 = (n) => Math.round(n * 1000) / 1000;
 function revenueReconciliation(from, to, freshRows, sections) {
   const allObjs = data.stores.some((st) => st.objectId == null);
@@ -260,19 +261,22 @@ function revenueReconciliation(from, to, freshRows, sections) {
   }
   const rows = [...m].filter(([month]) => month >= from.slice(0, 7)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([month, a]) => {
     const pending = a.freshRounded - (a.cacheMapped + a.unmapped);
-    const rounding = (a.freshExact - a.freshRounded) + (a.cacheMapped - a.api) + (a.sales - (a.other + a.freshExact));
+    const rStored = a.freshExact - a.freshRounded, rCols = a.cacheMapped - a.api, rProducts = a.sales - (a.other + a.freshExact);
     const manual = a.app - a.api, diff = a.sales - a.app;
-    return [month, q3(a.sales), q3(a.app), q3(diff), q3(a.other), q3(a.unmapped), q3(pending), q3(rounding), q3(manual),
-      q3(diff - (a.other + a.unmapped + pending + rounding - manual))];
+    return [month, q3(a.sales), q3(a.app), q3(diff), q3(a.other), q3(a.unmapped), q3(pending), q3(rStored), q3(rCols), q3(rProducts), q3(manual),
+      q3(diff - (a.other + a.unmapped + pending + rStored + rCols + rProducts - manual))];
   });
   const totalRow = ["total", ...rows[0]?.slice(1).map((_, i) => q3(rows.reduce((s, x) => s + x[i + 1], 0))) || []];
   return {
     note: "Разликата между продажбите в Microinvest (microinvestSales = salesByProduct, всички обекти) и приходите в приложението (appRevenue), "
-      + "разбита по източници; НЕ е изравнена. difference = otherObjects + unmappedGroups + pendingSalesChanges + rounding − manualRevenue + unexplained. "
+      + "разбита по източници; НЕ е изравнена. difference = otherObjects + unmappedGroups + pendingSalesChanges + roundingStoredSales + roundingDailyColumns "
+      + "+ roundingProductRows − manualRevenue + unexplained. "
       + "otherObjects — продажби в обекти, които не са магазин; unmappedGroups — групи без колона в приложението; pendingSalesChanges — неприети промени "
-      + "в Microinvest (корекции и прекласифициране); rounding — закръгляне (продажбите се пазят по ден, обект и група с 2 знака); "
+      + "в Microinvest (корекции и прекласифициране); roundingStoredSales — закръгляне при запазването в приложението (по ден, обект и група с 2 знака); "
+      + "roundingDailyColumns — закръгляне на дневните суми по колона; roundingProductRows — закръгляне на редовете по артикул, месец и обект в salesByProduct; "
       + "manualRevenue — ръчно въведени приходи вместо тези от Microinvest; unexplained — остатък без обяснение. Сумите са с 3 знака.",
-    cols: ["month", "microinvestSales", "appRevenue", "difference", "otherObjects", "unmappedGroups", "pendingSalesChanges", "rounding", "manualRevenue", "unexplained"],
+    cols: ["month", "microinvestSales", "appRevenue", "difference", "otherObjects", "unmappedGroups", "pendingSalesChanges",
+      "roundingStoredSales", "roundingDailyColumns", "roundingProductRows", "manualRevenue", "unexplained"],
     rows: rows.length ? [...rows, totalRow] : [],
   };
 }
@@ -400,7 +404,7 @@ async function buildAiReport(user = null, now = new Date()) {
   const revRec = revenueReconciliation(from, to, freshRows, v2.sections);
   const RT = revRec.rows.at(-1), RC = (c) => revRec.cols.indexOf(c);
   const revDiff = RT ? RT[RC("difference")] : 0;
-  const parts = RT ? ["otherObjects", "unmappedGroups", "pendingSalesChanges", "rounding", "manualRevenue", "unexplained"]
+  const parts = RT ? ["otherObjects", "unmappedGroups", "pendingSalesChanges", "roundingStoredSales", "roundingDailyColumns", "roundingProductRows", "manualRevenue", "unexplained"]
     .filter((c) => Math.abs(RT[RC(c)]) >= 0.001).map((c) => `${c} ${RT[RC(c)]}`) : [];
   const revCheck = { check: "revenueAppVsMicroinvest", ok: Math.abs(revDiff) < 0.005, informational: true, detail: Math.abs(revDiff) < 0.005
     ? "Приходите в приложението са равни на продажбите в Microinvest за периода."

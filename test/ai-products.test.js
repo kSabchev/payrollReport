@@ -507,7 +507,8 @@ test("разлика приложение — Microinvest: видима и ра�
     assert.equal(rep.reportState, "ok", "информативна — видима, но не е неуспешна проверка");
     // за всеки месец: difference = съставките (идентичност), без остатък
     for (const x of R.rows) {
-      const sum = x[ix.otherObjects] + x[ix.unmappedGroups] + x[ix.pendingSalesChanges] + x[ix.rounding] - x[ix.manualRevenue] + x[ix.unexplained];
+      const sum = x[ix.otherObjects] + x[ix.unmappedGroups] + x[ix.pendingSalesChanges] + x[ix.roundingStoredSales] + x[ix.roundingDailyColumns]
+        + x[ix.roundingProductRows] - x[ix.manualRevenue] + x[ix.unexplained];
       assert.ok(Math.abs(x[ix.difference] - sum) < 0.002, JSON.stringify(x));
     }
   } finally { if (before == null) delete manual.goods; else manual.goods = before; }
