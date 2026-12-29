@@ -161,17 +161,26 @@ function scrub(text) {
 
   console.log("\n--- Корекции в Microinvest (НЕ са приложени) ---");
   const C = Object.fromEntries(latest.salesCorrections.cols.map((c, i) => [c, i]));
-  console.log(`  ${latest.salesCorrections.count} реда, общо ${latest.salesCorrections.total}`);
+  console.log(`  финансови корекции: ${latest.salesCorrections.count} реда, общо ${latest.salesCorrections.total}; `
+    + `прекласифициране: ${latest.salesCorrections.reclassifications?.count ?? 0} реда в ${latest.salesCorrections.reclassifications?.days ?? 0} дни`);
   for (const x of latest.salesCorrections.rows.slice(0, 30)) {
-    console.log(`  ${x[C.date]} обект ${x[C.obj]} група ${x[C.group]} (${x[C.column]}): в приложението ${x[C.old]}, в Microinvest ${x[C.new]}, разлика ${x[C.diff]}${x[C.manualValueKept] ? " — ръчна стойност" : ""}`);
+    console.log(`  ${x[C.date]} обект ${x[C.obj]} група ${x[C.group]} (${x[C.column]}): в приложението ${x[C.old]}, в Microinvest ${x[C.new]}, разлика ${x[C.diff]}, ${x[C.kind] === "reclassification" ? "прекласифициране" : "корекция"}${x[C.manualValueKept] ? " — ръчна стойност" : ""}`);
   }
   if (latest.salesCorrections.rows.length > 30) console.log(`  ... и още ${latest.salesCorrections.rows.length - 30} (в crazyphone_latest.json)`);
+
+  console.log("\n--- Приложение — Microinvest (разлика по източници, НЕ е изравнена) ---");
+  const RR = latest.revenueReconciliation;
+  console.log("  " + JSON.stringify(RR.cols));
+  for (const x of RR.rows.filter((x) => x[0] === "total" || Math.abs(x[RR.cols.indexOf("difference")]) >= 0.001)) console.log("  " + JSON.stringify(x));
 
   console.log("\n--- Данни ---");
   console.log("  dataQuality:", JSON.stringify(latest.dataQuality));
   console.log("  totals (products):", JSON.stringify(prod.totals));
   console.log("  наличност:", JSON.stringify(latest.inventory.totals.cols), JSON.stringify(latest.inventory.totals.rows));
-  console.log("  залежала стока:", JSON.stringify(prod.inventory.deadStock.rows));
+  console.log(`  история от: ${prod.inventory.historyStart}`);
+  console.log("  наличност на услуги:", JSON.stringify(latest.dataQuality.serviceStock ?? null));
+  console.log("  залежала стока (групи без припокриване):");
+  for (const x of prod.inventory.deadStock.rows) console.log(`    ${String(x[0]).padEnd(30)} ${String(x[1]).padStart(5)} арт.  ${String(x[2]).padStart(7)} бр.  ${x[3]} €`);
   console.log("  продажби (последните 3 месеца):", JSON.stringify(fin.sales.cols), JSON.stringify(fin.sales.rows.slice(-3)));
   console.log("  финанси (последните 2 месеца):", JSON.stringify(fin.finance.months.cols), JSON.stringify(fin.finance.months.rows.slice(-2)));
   console.log("  връщания:", prod.returns.rows.length, " costIssues:", prod.costIssues.rows.length, " minMax:", prod.minMax.rows.length,

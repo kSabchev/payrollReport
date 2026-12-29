@@ -165,6 +165,8 @@ Object.assign(mockSource, {
     return [...st.values()];
   },
   possibleDuplicates: async () => [],
+  // демо: историята е от 2 години назад (както в productStats)
+  historyStart: async () => { const t = new Date(); return fmt(new Date(t.getFullYear() - 2, t.getMonth(), t.getDate())); },
   permissions: async () => ({ db: { sysadmin: 0, dbOwner: 0, dbDataWriter: 0, dbDdlAdmin: 0 }, objects: [] }),
 });
 

@@ -229,6 +229,11 @@ const sqlSource = {
       GROUP BY d.operType`, rangeParams(from, to));
   },
 
+  // Най-старата операция в базата — откъдето започва наличната история ("YYYY-MM-DD" или null)
+  historyStart() {
+    return query("SELECT MIN(o.[Date]) AS first FROM Operations o").then(([r]) => (r?.first ? fromSqlDate(r.first) : null));
+  },
+
   // Права за запис на потребителя (за scripts/ai-check.js — проверка преди теста). Само чете системни функции:
   // роли, права върху базата и върху обектите, които потребителят вижда. Очаква се всичко да е 0/null.
   async permissions() {

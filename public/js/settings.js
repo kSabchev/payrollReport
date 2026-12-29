@@ -81,29 +81,34 @@ function aiExportSettings() {
 
 // Корекции в Microinvest на вече изтеглени продажби — показват се и се прилагат само с потвърждение
 function correctionsBlock(c) {
-  if (!c?.count) return "";
+  if (!c?.all) return "";
   const money = (v) => v.toLocaleString("bg-BG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rc = c.reclassifications || { count: 0, days: 0 };
   const rows = c.list.map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.columnName)}${r.group ? ` <span class="muted">(${esc(r.group)})</span>` : ""}</td>
     <td class="num">${money(r.old)}</td><td class="num">${money(r.new)}</td><td class="num">${money(r.diff)}</td>
-    <td>${r.manualValueKept ? "ръчна стойност — остава" : ""}</td></tr>`).join("");
-  return `<p class="err">Microinvest е променил вече изтеглени продажби: ${c.count} ${c.count === 1 ? "ред" : "реда"} в ${c.days} ${c.days === 1 ? "ден" : "дни"},
-      общо ${money(c.total)}. В приложението са още старите стойности.</p>
+    <td>${r.kind === "reclassification" ? "прекласифициране" : "корекция"}${r.manualValueKept ? "; ръчна стойност — остава" : ""}</td></tr>`).join("");
+  const parts = [];
+  if (c.count) parts.push(`<p class="err">Microinvest е променил вече изтеглени продажби: ${c.count} ${c.count === 1 ? "ред" : "реда"} в ${c.days} ${c.days === 1 ? "ден" : "дни"},
+      общо ${money(c.total)}. В приложението са още старите стойности.</p>`);
+  if (rc.count) parts.push(`<p class="help">Прекласифициране между групи артикули: ${rc.count} ${rc.count === 1 ? "ред" : "реда"} в ${rc.days} ${rc.days === 1 ? "ден" : "дни"}
+      — приходите по ден и по колона не се променят.</p>`);
+  return `${parts.join("")}
     <details><summary>Разликите</summary><div class="tablewrap" style="max-height:320px;min-height:0">
-      <table><thead><tr><th>Ден</th><th>Колона (група)</th><th>Сега</th><th>В Microinvest</th><th>Разлика</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <table><thead><tr><th>Ден</th><th>Колона (група)</th><th>Сега</th><th>В Microinvest</th><th>Разлика</th><th>Вид</th></tr></thead><tbody>${rows}</tbody></table>
       ${c.truncated ? `<p class="muted">Показани са първите ${c.list.length}.</p>` : ""}</div></details>
-    <div class="actions" style="justify-content:flex-start;margin-top:6px"><button class="ghost" data-applycorrections>Приеми корекциите</button></div>`;
+    <div class="actions" style="justify-content:flex-start;margin-top:6px"><button class="ghost" data-applycorrections>Приеми промените</button></div>`;
 }
 
 document.addEventListener("click", async (e) => {
   if (!e.target.closest("[data-applycorrections]")) return;
   const c = S.meta.aiExport?.corrections;
-  if (!confirm(`Да запиша ли продажбите от Microinvest за ${c?.days} дни (разлика ${c?.total})? Преди това се прави резервно копие. `
+  if (!confirm(`Да запиша ли продажбите от Microinvest (${c?.all} реда: корекции ${c?.count}, разлика ${c?.total}; прекласифициране ${c?.reclassifications?.count ?? 0})? Преди това се прави резервно копие. `
     + "Ръчно въведените приходи, разходите и бюджетите не се променят.")) return;
   try {
     const r = await api("/api/sales-corrections/apply", {});
     S.meta.aiExport = r.aiExport;
     render(); load();
-    aiExportNote("Корекциите са записани. Обновете AI отчета, за да влязат и в него.");
+    aiExportNote("Промените са записани. Обновете AI отчета, за да влязат и в него.");
   } catch (err) { alert(err.message); }
 });
 

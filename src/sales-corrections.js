@@ -9,6 +9,12 @@
 // Обичайното резервно копие е без продажбите (cache), затова преди прилагане старите стойности на
 // засегнатите дни се записват в отделен файл backups/data-ГГГГ-ММ-ДД-ЧЧММСС-sales-cache.json
 // (копира се и във втората папка / NAS). Връщане: scripts/restore-sales-cache.js.
+//
+// Видове разлики (kind):
+// - reclassification — прекласифициране: в този ден и обект продажбите само са се преместили между групи артикули,
+//   без да се промени нито сумата за деня, нито сумата по някоя колона (приходно направление). Не променя приходите;
+// - correction — всичко останало (финансова корекция). Само тези водят до „неприети корекции“.
+// Нулева обща разлика за периода НЕ е достатъчна — проверява се за всеки ден, обект и колона.
 const { fmt, round2, daysBetween } = require("./util");
 const { data, saveData } = require("./data");
 const fs = require("fs");
@@ -66,6 +72,7 @@ async function detectCorrections(from, to, user) {
       }
     }
   }
+  classify(list);
   // Кога е открита всяка разлика за първи път (пази се в data.json)
   const now = new Date().toISOString(), seen = (data.salesCorrections ||= {}), keys = new Set();
   let changed = false;
@@ -81,10 +88,29 @@ async function detectCorrections(from, to, user) {
   return { rows };
 }
 
+// Прекласифициране — само ако за деня и обекта: има поне едно намаление и едно увеличение (преместване между групи),
+// а сумата за деня и сумата по всяка колона не са се променили
+const ZERO = 0.005;
+function classify(list) {
+  const byDay = new Map();
+  for (const c of list) { const k = `${c.date}|${c.objectId}`; (byDay.get(k) || byDay.set(k, []).get(k)).push(c); }
+  for (const rows of byDay.values()) {
+    const perCol = new Map();
+    for (const c of rows) perCol.set(c.column, (perCol.get(c.column) || 0) + c.diff);
+    const reclass = rows.some((c) => c.diff < 0) && rows.some((c) => c.diff > 0)
+      && Math.abs(rows.reduce((a, c) => a + c.diff, 0)) < ZERO && [...perCol.values()].every((v) => Math.abs(v) < ZERO);
+    for (const c of rows) c.kind = reclass ? "reclassification" : "correction";
+  }
+  return list;
+}
+
+// count/days/total — само финансовите корекции (kind correction); прекласифициранията — отделно; list — всички
 function correctionsStatus(limit = 100) {
-  const l = state.list;
-  return { checkedAt: state.checkedAt, count: l.length, days: new Set(l.map((c) => c.date)).size,
-    total: round2(l.reduce((s, c) => s + c.diff, 0)), list: l.slice(0, limit), truncated: l.length > limit };
+  const l = state.list, fin = l.filter((c) => c.kind !== "reclassification"), re = l.filter((c) => c.kind === "reclassification");
+  return { checkedAt: state.checkedAt, count: fin.length, days: new Set(fin.map((c) => c.date)).size,
+    total: round2(fin.reduce((s, c) => s + c.diff, 0)),
+    reclassifications: { count: re.length, days: new Set(re.map((c) => c.date)).size },
+    all: l.length, list: l.slice(0, limit), truncated: l.length > limit };
 }
 
 // Прилага откритите разлики: резервно копие, после записва свежите продажби само за тези дни.
@@ -118,12 +144,12 @@ async function applyCorrections(user) {
   }
   for (const c of list) delete data.salesCorrections?.[`${c.date}|${c.objectId}|${c.groupId}`];
   saveData();
-  const total = round2(list.reduce((s, c) => s + c.diff, 0));
-  audit(user, "sales-corrections", `Приети корекции от Microinvest: ${list.length} реда в ${days.length} дни, разлика ${total.toFixed(2)}`
-    + ` (старите стойности: ${cacheFile}${file ? `, резервно копие: ${file}` : ""})`, { corrections: list.map(({ date, objectId, groupId, column, old, new: nv, diff, detectedAt }) =>
-    ({ date, objectId, groupId, column, old, new: nv, diff, detectedAt })), backup: file, cacheBackup: cacheFile });
+  const total = round2(list.reduce((s, c) => s + c.diff, 0)), re = list.filter((c) => c.kind === "reclassification").length;
+  audit(user, "sales-corrections", `Приети промени от Microinvest: ${list.length} реда в ${days.length} дни (от тях прекласифициране между групи: ${re}), разлика ${total.toFixed(2)}`
+    + ` (старите стойности: ${cacheFile}${file ? `, резервно копие: ${file}` : ""})`, { corrections: list.map(({ date, objectId, groupId, column, old, new: nv, diff, kind, detectedAt }) =>
+    ({ date, objectId, groupId, column, old, new: nv, diff, kind, detectedAt })), backup: file, cacheBackup: cacheFile });
   state = { ...state, list: [] };
   return correctionsStatus();
 }
 
-module.exports = { detectCorrections, correctionsStatus, applyCorrections };
+module.exports = { detectCorrections, correctionsStatus, applyCorrections, classify };

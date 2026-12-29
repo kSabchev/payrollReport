@@ -50,7 +50,7 @@ function buildFinance({ from, to }, redact, now = new Date(), corrections = []) 
       const remaining = hasBudget ? round2(remainingAll) : null;
       const objs = st.objectId == null ? null : Number(st.objectId);
       // ръчно въведените приходи остават — техните корекции не променят приходите в приложението
-      const pending = corrections.filter((c) => c.date.startsWith(month) && (objs == null || c.objectId === objs) && !c.manualValueKept);
+      const pending = corrections.filter((c) => c.date.startsWith(month) && (objs == null || c.objectId === objs) && !c.manualValueKept && c.kind !== "reclassification");
       months.push([st.id, month, closed ? "closed" : "open", ds.filter((d) => d.date <= today).length, ds.filter((d) => !d.loaded && d.date <= today).length,
         round2(Object.values(r).reduce((a, b) => a + b, 0)), ...rev.map((c) => r[c.id]),
         round2(spentAll), round2(t.resale), round2(t.operating), round2(t.other), round2(t.unclassified),
@@ -99,7 +99,7 @@ const FINANCE_MEANING = {
   budget: "Заложени разходи (лимит) за месеца; null = няма заложени. budgetRemaining — сборът на неизразходваните остатъци по колони; overBudget — сборът на превишенията.",
   cashFloat: "Оборотни пари: cashFloatPlanned — началната сума за месеца; cashFloatRemaining — остатъкът към края на месеца (или днес). "
     + "Остатъкът и бюджетният остатък НЕ са касова или банкова наличност, печалба или свободен капитал.",
-  pendingSalesCorrections: "Неприети корекции в Microinvest за месеца (сборът на разликите; null = няма). revenue е стойността в приложението БЕЗ тях — "
+  pendingSalesCorrections: "Неприети финансови корекции в Microinvest за месеца (сборът на разликите; null = няма; прекласифицирането между групи не се брои). revenue е стойността в приложението БЕЗ тях — "
     + "корекциите НЕ са приложени. Ако бъдат приети: revenue + pendingSalesCorrections (корекциите в колони с ръчно въведен приход не се броят — ръчната стойност остава).",
   potentialShortfall: "Само за текущия месец: с колко оставащият бюджет надхвърля остатъка от оборотните пари, ако бъде изразходван (0 = стига). Оценка, не факт.",
   daily: "Последните 30 дни по дни: приходи и разходи по колони (null = нищо не е въведено), остатък от оборотните пари; manualRevenue — колони с ръчно въведени приходи; "

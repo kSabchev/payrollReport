@@ -93,6 +93,7 @@ async function productSections(user, period, { redact, freshRows }) {
   const docs = await load("ai-documents", { from: w.olderFrom, to: w.to }, () => source.docCounts(w.olderFrom, w.to));
   const suppliers = await load("ai-suppliers", { from: w.olderFrom }, () => source.suppliers(w.olderFrom));
   const stats = await load("ai-product-stats", { to: w.to }, () => source.productStats(w.to));
+  const [historyStart] = await load("ai-history-start", {}, async () => [await source.historyStart()]);
   const duplicates = await load("ai-duplicates", { from: w.from, to: w.to }, () => source.possibleDuplicates(w.from, w.to));
 
   const goodsById = new Map(goods.map((g) => [Number(g.id), g]));
@@ -219,6 +220,7 @@ async function productSections(user, period, { redact, freshRows }) {
 
   return {
     fetchedAt: started,
+    historyStart,
     checks,
     coverage: {
       "salesByProduct.monthly": { from: w.from, to: w.to, rows: salesMonthly.length },
@@ -229,6 +231,7 @@ async function productSections(user, period, { redact, freshRows }) {
       "purchases.olderByGroup": { from: w.olderFrom, to: w.olderTo, rows: purchasesOlder.length },
       "inventoryMovements": { from: w.olderFrom, to: w.to },
       inventory: { asOf: "generatedAt", rows: inventory.length },
+      productStats: { from: historyStart, to: w.to, note: "Цялата налична история в Microinvest (от най-старата операция). По-стари продажби не са известни." },
     },
     sections: {
       registries: {

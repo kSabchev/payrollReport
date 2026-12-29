@@ -16,7 +16,17 @@ const q3 = (n) => Math.round(Number(n || 0) * 1000) / 1000;
 const table = (cols, rows) => ({ cols, rows });
 const idx = (t) => Object.fromEntries(t.cols.map((c, i) => [c, i]));
 const pct = (num, den) => (den > 0 && num != null ? Math.round((num / den) * 1000) / 10 : null);
-const DEAD = [30, 90, 180, 365];
+const RECENT_DELIVERY = 90; // „наскоро доставен“ — последната доставка до толкова дни назад
+// Групите на наличната физическа стока — без припокриване (всеки артикул е в точно една, по реда тук)
+const STOCK_GROUPS = [
+  ["recentDeliveryNoPaidSaleSince", "доставен през последните 90 дни, без продажба с положителна цена след доставката"],
+  ["noPaidSaleInAvailableHistory", "без нито една продажба с положителна цена в наличната история (вижте historyStart)"],
+  ["lastPaidSale365dPlus", "последна продажба с положителна цена преди 365 дни или повече"],
+  ["lastPaidSale180to364d", "последна продажба с положителна цена преди 180–364 дни"],
+  ["lastPaidSale90to179d", "последна продажба с положителна цена преди 90–179 дни"],
+  ["lastPaidSale30to89d", "последна продажба с положителна цена преди 30–89 дни"],
+  ["lastPaidSale0to29d", "продаван с положителна цена през последните 30 дни"],
+];
 
 function acc(map, key) {
   let x = map.get(key);
@@ -100,20 +110,25 @@ function buildSummary(r, finance) {
       !service && paid90 > 0 ? Math.round(stockQty / (paid90 / 90)) : null, flags.join(",") || null]);
   }
   // индексите на колоните (вижте таблиците products и unsoldProducts по-долу)
-  const SP = { kind: 4, store: 6, other: 7, value: 8, paidQty: 11, revenue: 13, paidCost: 14, lastPaid: 20 };
-  const SU = { store: 5, other: 6, value: 7, lastPaid: 8 };
+  const SP = { kind: 4, store: 6, other: 7, value: 8, lastBuy: 9, paidQty: 11, revenue: 13, paidCost: 14, lastPaid: 20 };
+  const SU = { store: 5, other: 6, value: 7, lastPaid: 8, lastBuy: 9 };
   sold.sort((a, b) => b[SP.revenue] - a[SP.revenue] || a[0] - b[0]);
   unsold.sort((a, b) => (b[SU.value] || 0) - (a[SU.value] || 0) || a[0] - b[0]);
 
-  // ---- залежала стока (физическа, с наличност): без продажба с положителна цена от N дни
-  const physical = [...sold.filter((p) => p[SP.kind] === "goods").map((p) => [p[0], p[SP.store], p[SP.other], p[SP.value], p[SP.lastPaid]]),
-    ...unsold.filter((p) => p[SU.store] != null).map((p) => [p[0], p[SU.store], p[SU.other], p[SU.value], p[SU.lastPaid]])]
+  // ---- залежала стока (физическа, с наличност): всеки артикул в точно една група (STOCK_GROUPS), без двойно отчитане
+  const physical = [...sold.filter((p) => p[SP.kind] === "goods").map((p) => [p[0], p[SP.store], p[SP.other], p[SP.value], p[SP.lastPaid], p[SP.lastBuy]]),
+    ...unsold.filter((p) => p[SU.store] != null).map((p) => [p[0], p[SU.store], p[SU.other], p[SU.value], p[SU.lastPaid], p[SU.lastBuy]])]
     .filter((p) => p[1] + p[2] > 0);
+  const stockGroup = ([, , , , paid, buy]) => {
+    if (buy && daysSince(buy) < RECENT_DELIVERY && (!paid || paid < buy)) return 0;
+    if (!paid) return 1;
+    const d = daysSince(paid);
+    return d >= 365 ? 2 : d >= 180 ? 3 : d >= 90 ? 4 : d >= 30 ? 5 : 6;
+  };
+  const byGroup = STOCK_GROUPS.map(() => []);
+  for (const p of physical) byGroup[stockGroup(p)].push(p);
   const deadRow = (label, list) => [label, list.length, q3(list.reduce((a, p) => a + p[1] + p[2], 0)), round2(list.reduce((a, p) => a + (p[3] || 0), 0))];
-  const dead = [
-    ...DEAD.map((n) => deadRow(`${n}+`, physical.filter((p) => p[4] == null || daysSince(p[4]) >= n))),
-    deadRow("never", physical.filter((p) => p[4] == null)),
-  ];
+  const dead = [...STOCK_GROUPS.map(([k], i) => deadRow(k, byGroup[i])), deadRow("total", physical)];
 
   // ---- групи и доставчици
   const groupName = new Map(r.registries.groups.rows.map((g) => [g[0], g[2]]));
@@ -153,8 +168,8 @@ function buildSummary(r, finance) {
   // ---- корекции в Microinvest по месеци
   const C = idx(r.salesCorrections), corr = new Map();
   for (const x of r.salesCorrections.rows) {
-    const a = corr.get(x[C.date].slice(0, 7)) || corr.set(x[C.date].slice(0, 7), { rows: 0, diff: 0 }).get(x[C.date].slice(0, 7));
-    a.rows++; a.diff += x[C.diff];
+    const a = corr.get(x[C.date].slice(0, 7)) || corr.set(x[C.date].slice(0, 7), { rows: 0, diff: 0, reclass: 0 }).get(x[C.date].slice(0, 7));
+    if (x[C.kind] === "reclassification") a.reclass++; else { a.rows++; a.diff += x[C.diff]; }
   }
 
   // ---- сверка с пълния файл (същите данни, другояче обобщени)
@@ -207,21 +222,29 @@ function buildSummary(r, finance) {
       returns: "Върнати от клиенти за 365 дни (количество и сума). Не са извадени от revenue — оборот след връщания = revenue − returnedAmount365d за съответния период.",
       costIssues: "Артикули с ненадеждна себестойност: missing/partial — продажби с положителна цена без доставна цена (costCoveragePct — % от количеството с цена); "
         + "stockWithoutCost — наличност със стойност 0. costMethod: средна доставна цена към момента на продажбата (Microinvest).",
-      deadStock: "Физическа стока с наличност: колко артикула (и количество, стойност) нямат продажба с положителна цена от поне N дни (never — никога). Не е възраст на наличността.",
+      deadStock: "Физическата стока с наличност, разделена на групи без припокриване — всеки артикул е в точно една група, сборът е в total "
+        + "(= physicalStockCostValue): " + STOCK_GROUPS.map(([k, t]) => `${k} — ${t}`).join("; ") + ". Проверява се в този ред. "
+        + "Историята е от inventory.historyStart — по-стари продажби не са известни, затова „без продажба в наличната история“ НЕ значи „никога не е продаван“. "
+        + "Дните са по продажбите с положителна цена; не е възраст на наличността (няма партиди).",
+      revenueReconciliation: "Разликата между приходите в приложението и продажбите в Microinvest, по източници (вижте note в таблицата). Не е изравнена.",
       groups: "По групи за периода: products — с продажби, unsold — без продажби; stockValue — по средна складова цена.",
       previousMonths: "Предходните месеци преди периода — само суми.",
-      salesCorrections: "Разлики между Microinvest и продажбите, запазени в приложението, по месеци (подробно — в пълния файл). Чакат потвърждение; finance е със старите стойности.",
+      salesCorrections: "Разлики между Microinvest и продажбите, запазени в приложението, по месеци (подробно — в пълния файл). rows/diff — финансовите корекции; "
+        + "reclassificationRows — прекласифициране между групи (без промяна на приходите по ден и колона). Чакат потвърждение; finance е със старите стойности.",
       crossFileCheck: "Сверка с пълния файл от същата снимка: latest — сумата там, summary — тук.",
     },
     totals: { products: sold.length + unsold.length, soldInPeriod: sold.length, unsoldInPeriod: unsold.length,
       stockCostValue: summaryStock, physicalStockCostValue: round2(physical.reduce((a, p) => a + (p[3] || 0), 0)),
       belowMin: minMax.filter((x) => x[4]).length, costIssues: costIssues.length },
+    dataQuality: r.dataQuality,
     finance: { ...finance, deliveriesVsResalePurchases: table(["store", "month", "microinvestDeliveries", "resalePurchasesRecorded"], deliveries) },
     sales: table(["month", "revenue", "goodsRevenue", "servicesRevenue", "paidQty", "zeroQty", "paidCost", "zeroCost", "grossMarginPaid", "paidQtyWithoutCost", "purchases"], months),
     previousMonths: table(["month", "revenue", "goodsRevenue", "servicesRevenue", "cost", "zeroQty"], olderRows),
-    salesCorrections: { count: r.salesCorrections.count, total: r.salesCorrections.total,
-      byMonth: table(["month", "rows", "diff"], [...corr].sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, a]) => [m, a.rows, round2(a.diff)])) },
-    inventory: { totals: r.inventory.totals, deadStock: table(["noPaidSaleForDays", "products", "qty", "costValue"], dead) },
+    salesCorrections: { count: r.salesCorrections.count, total: r.salesCorrections.total, reclassifications: r.salesCorrections.reclassifications,
+      byMonth: table(["month", "rows", "diff", "reclassificationRows"], [...corr].sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, a]) => [m, a.rows, round2(a.diff), a.reclass])) },
+    revenueReconciliation: r.revenueReconciliation,
+    inventory: { totals: r.inventory.totals, historyStart: r.dataCoverage.productStats?.from ?? null,
+      deadStock: table(["group", "products", "qty", "costValue"], dead) },
     groups: table(["id", "name", "products", "unsold", "paidQty", "revenue", "paidCost", "stockValue"], groupRows),
     suppliers: table(["id", "name", "products", "qty", "value"], supplierRows),
     products: table(["id", "code", "name", "group", "kind", "price", "stockStore", "stockWarehouse", "stockValue", "lastPurchaseDate", "lastPurchasePrice",

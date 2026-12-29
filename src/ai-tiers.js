@@ -52,6 +52,7 @@ function buildFinanceFile(s) {
       tables: s.fields.tables,
       finance: "Данните от PayrollReport по магазин (store) и колона (column) — значенията в notes.finance.",
       sales: s.fields.sales, previousMonths: s.fields.previousMonths, salesCorrections: s.fields.salesCorrections,
+      revenueReconciliation: s.fields.revenueReconciliation, deadStock: s.fields.deadStock,
       stock: "Наличността сега (по средна доставна цена) и залежалата стока — обобщено; по артикули — в crazyphone_products.json. Наличността НЕ е пари.",
       crossFileCheck: "Сверка с пълния файл от същата снимка: latest — сумата там, summary — тук.",
     },
@@ -59,8 +60,9 @@ function buildFinanceFile(s) {
     sales: s.sales,
     previousMonths: s.previousMonths,
     salesCorrections: s.salesCorrections,
+    revenueReconciliation: s.revenueReconciliation,
     stock: { stockCostValue: s.totals.stockCostValue, physicalStockCostValue: s.totals.physicalStockCostValue,
-      belowMin: s.totals.belowMin, deadStock: s.inventory.deadStock },
+      belowMin: s.totals.belowMin, serviceStock: s.dataQuality?.serviceStock ?? null, historyStart: s.inventory.historyStart, deadStock: s.inventory.deadStock },
     warnings: s.warnings,
   };
 }
@@ -136,6 +138,7 @@ function buildProductsFile(s) {
     },
     totals: { ...s.totals, soldInPeriod: sold.length, unsoldInPeriod: unsold.length,
       note: "soldInPeriod — с продажби с положителна цена; unsoldInPeriod — без тях (включително само с изписване на цена 0)." },
+    dataQuality: s.dataQuality,
     sales: s.sales,
     inventory: s.inventory, groups: s.groups, suppliers: s.suppliers,
     products: table(s.products.cols, sold),

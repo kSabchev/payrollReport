@@ -433,3 +433,115 @@ test("нива: артикул само с продажби на цена 0 от
   for (const x of p.crossFileCheck.rows) assert.ok(x[1], JSON.stringify(x));
   assert.ok(p.crossFileCheck.rows.some((x) => x[0] === "physicalStockCostValue"));
 });
+
+// ---- Прекласифициране, разлика приложение — Microinvest, залежала стока
+test("прекласифициране: само ако за деня и обекта сумата и сумите по колони не се променят", () => {
+  inproc();
+  const { classify } = require("../src/sales-corrections");
+  const row = (date, objectId, groupId, column, diff) => ({ date, objectId, groupId, column, diff });
+  const kinds = (list) => classify(list).map((c) => c.kind);
+  // преместване между две групи в една колона, в един ден — прекласифициране
+  assert.deepEqual(kinds([row("2026-10-09", 2, 319, "goods", -25), row("2026-10-09", 2, 339, "goods", 25)]), ["reclassification", "reclassification"]);
+  // нулева разлика за периода, но в различни дни — корекции
+  assert.deepEqual(kinds([row("2026-10-09", 2, 319, "goods", -25), row("2026-10-10", 2, 339, "goods", 25)]), ["correction", "correction"]);
+  // един ден, нулева сума, но между различни колони — променя направленията: корекции
+  assert.deepEqual(kinds([row("2026-10-09", 2, 319, "goods", -25), row("2026-10-09", 2, 1, "phones", 25)]), ["correction", "correction"]);
+  // различни обекти — корекции
+  assert.deepEqual(kinds([row("2026-10-09", 2, 319, "goods", -25), row("2026-10-09", 3, 339, "goods", 25)]), ["correction", "correction"]);
+  // в деня има и истинска промяна — целият ден е корекция
+  assert.deepEqual(kinds([row("2026-10-09", 2, 319, "goods", -25), row("2026-10-09", 2, 339, "goods", 25), row("2026-10-09", 2, 1, "phones", 5)]),
+    ["correction", "correction", "correction"]);
+  // само една група — корекция
+  assert.deepEqual(kinds([row("2026-10-09", 2, 319, "goods", -25)]), ["correction"]);
+});
+
+test("прекласифициране: отделен показател, не води до ok-pending-corrections, не се прилага автоматично", async () => {
+  const m = inproc();
+  await m.buildAiReport();
+  const d = new Date(); d.setDate(d.getDate() - 12);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  // две групи от една колона (демо: 2 и 5 са в „goods“) в един обект и ден
+  const [obj, groups] = Object.entries(m.data.cache[day].byObject).find(([, g]) => g["2"] != null);
+  const [a, b] = [groups["2"], groups["5"]];
+  groups["2"] = Math.round((a + 7) * 100) / 100; groups["5"] = Math.round(((b || 0) - 7) * 100) / 100;
+  try {
+    assert.equal((await m.generate()).error, null);
+    const rep = readAi(m, "crazyphone_latest.json"), st = readAi(m, "crazyphone_status.json"), fin = readAi(m, "crazyphone_finance.json");
+    assert.equal(rep.reportState, "ok");
+    assert.equal(st.state, "ok");
+    assert.equal(rep.salesCorrections.count, 0);
+    assert.deepEqual(rep.salesCorrections.reclassifications, { count: 2, days: 1 });
+    assert.equal(st.pendingReclassifications, 2);
+    const C = Object.fromEntries(rep.salesCorrections.cols.map((c, i) => [c, i]));
+    assert.deepEqual(rep.salesCorrections.rows.map((x) => x[C.kind]), ["reclassification", "reclassification"]);
+    assert.equal(rep.validationStatus.checks.find((c) => c.check === "salesCorrections").ok, true);
+    assert.ok(rep.warnings.some((w) => /Прекласифициране/.test(w)));
+    const FM = Object.fromEntries(fin.finance.months.cols.map((c, i) => [c, i]));
+    assert.ok(fin.finance.months.rows.every((x) => x[FM.pendingSalesCorrections] == null), "не са финансови корекции");
+    assert.deepEqual(fin.salesCorrections.byMonth.rows.find((x) => x[0] === day.slice(0, 7)).slice(1), [0, 0, 2]);
+    assert.equal(m.data.cache[day].byObject[obj]["2"], Math.round((a + 7) * 100) / 100, "не се прилага автоматично");
+  } finally { groups["2"] = a; if (b == null) delete groups["5"]; else groups["5"] = b; }
+});
+
+test("разлика приложение — Microinvest: видима и разбита по източници, без изравняване", async () => {
+  const m = inproc();
+  await m.buildAiReport();
+  const st = m.data.stores[0];
+  const d = new Date(); d.setDate(d.getDate() - 20);
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const manual = (m.data.byStore[st.id].revenueManual[day] ||= {});
+  const before = manual.goods;
+  const api = require("../src/stores").buildReport(day, day, st)[0].revenueApi.goods;
+  manual.goods = Math.round((api + 0.19) * 100) / 100; // ръчно въведен приход, с 0.19 повече
+  try {
+    const rep = await m.buildAiReport();
+    const R = rep.revenueReconciliation, ix = Object.fromEntries(R.cols.map((c, i) => [c, i])), total = R.rows.at(-1);
+    assert.equal(total[0], "total");
+    assert.equal(total[ix.difference], -0.19);
+    assert.equal(total[ix.manualRevenue], 0.19);
+    assert.equal(total[ix.unexplained], 0);
+    const c = rep.validationStatus.checks.find((x) => x.check === "revenueAppVsMicroinvest");
+    assert.equal(c.ok, false);
+    assert.equal(c.informational, true);
+    assert.match(c.detail, /НЕ е изравнено.*manualRevenue 0\.19/);
+    assert.equal(rep.reportState, "ok", "информативна — видима, но не е неуспешна проверка");
+    // за всеки месец: difference = съставките (идентичност), без остатък
+    for (const x of R.rows) {
+      const sum = x[ix.otherObjects] + x[ix.unmappedGroups] + x[ix.pendingSalesChanges] + x[ix.rounding] - x[ix.manualRevenue] + x[ix.unexplained];
+      assert.ok(Math.abs(x[ix.difference] - sum) < 0.002, JSON.stringify(x));
+    }
+  } finally { if (before == null) delete manual.goods; else manual.goods = before; }
+});
+
+test("залежала стока: групи без припокриване, сборът = физическата стока; наличната история, а не „никога“", () => {
+  const [p] = readOut("crazyphone_products.json"), [fin] = readOut("crazyphone_finance.json");
+  const D = p.inventory.deadStock;
+  assert.deepEqual(D.rows.map((x) => x[0]), ["recentDeliveryNoPaidSaleSince", "noPaidSaleInAvailableHistory", "lastPaidSale365dPlus",
+    "lastPaidSale180to364d", "lastPaidSale90to179d", "lastPaidSale30to89d", "lastPaidSale0to29d", "total"]);
+  const groups = D.rows.slice(0, -1), total = D.rows.at(-1);
+  for (const i of [1, 2, 3]) assert.ok(Math.abs(groups.reduce((a, x) => a + x[i], 0) - total[i]) < 0.01, D.cols[i]);
+  assert.ok(Math.abs(total[3] - p.totals.physicalStockCostValue) < 0.01);
+  assert.match(p.inventory.historyStart, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(r.dataCoverage.productStats.from, p.inventory.historyStart);
+  assert.match(p.fields.deadStock, /НЕ значи „никога не е продаван“/);
+  assert.ok(!JSON.stringify(D).includes("never"));
+  assert.deepEqual(fin.stock.deadStock, D);
+});
+
+test("наличност на услуги: предупреждение и отделно от физическата стока; сверките минават", async () => {
+  const m = inproc();
+  const stock = m.source.stock;
+  m.source.stock = async () => [...await stock(), { objectId: 1, goodId: 10, qtty: 463, value: 76.97 }]; // 10 — услуга (демо)
+  try {
+    assert.equal((await m.generate()).error, null);
+    const rep = readAi(m, "crazyphone_latest.json"), p = readAi(m, "crazyphone_products.json"), fin = readAi(m, "crazyphone_finance.json");
+    assert.deepEqual({ ...rep.dataQuality.serviceStock, note: undefined }, { products: 1, qty: 463, costValue: 76.97, note: undefined });
+    assert.ok(rep.warnings.some((w) => /Наличност на услуги.*76\.97/.test(w)));
+    assert.equal(fin.stock.serviceStock.costValue, 76.97);
+    assert.equal(p.dataQuality.serviceStock.costValue, 76.97);
+    const X = Object.fromEntries(p.crossFileCheck.rows.map((x) => [x[0], x]));
+    assert.ok(X.physicalStockCostValue[1] && X.stockCostValue[1], JSON.stringify(p.crossFileCheck.rows));
+    assert.equal(Math.round((X.stockCostValue[3] - X.physicalStockCostValue[3]) * 100) / 100, 76.97);
+    assert.equal(p.inventory.deadStock.rows.at(-1)[3], X.physicalStockCostValue[3], "залежалата стока е само физическата");
+  } finally { m.source.stock = stock; }
+});

@@ -21,7 +21,7 @@
 const fsp = require("fs/promises");
 const path = require("path");
 const { AI_EXPORT_DIR, AI_EXPORT_TIME, AI_EXPORT_MONTHS } = require("./config");
-const { fmt, parse, round2 } = require("./util");
+const { fmt, parse, round2, daysBetween } = require("./util");
 const { data, EXPENSE_TYPES } = require("./data");
 const { logHistory } = require("./history");
 const { source, fromDb, catalog, loadCatalog, columnForGroup, syncRange, dbStatus } = require("./microinvest");
@@ -218,6 +218,65 @@ function freshnessFor(st, from, to, now) {
 
 // ---------------------------------------------------------------- Магазини
 // Сборът на магазините = общият отчет; всеки магазин с отделен обект; продажби от обекти без магазин
+// Разликата между приходите в приложението и продажбите в Microinvest (salesByProduct), по месеци и по източници.
+// НЕ се изравнява: всяка съставка се смята отделно от данните, а каквото остане, е unexplained.
+//   microinvestSales − appRevenue = otherObjects + unmappedGroups + pendingSalesChanges + rounding − manualRevenue + unexplained
+const q3 = (n) => Math.round(n * 1000) / 1000;
+function revenueReconciliation(from, to, freshRows, sections) {
+  const allObjs = data.stores.some((st) => st.objectId == null);
+  const storeObj = new Set(data.stores.filter((st) => st.objectId != null).map((st) => String(st.objectId)));
+  const isStore = (o) => allObjs || storeObj.has(String(o));
+  const cols = new Set(data.revenueColumns.map((c) => c.id));
+  const m = new Map();
+  const get = (k) => m.get(k) || m.set(k, { sales: 0, app: 0, api: 0, other: 0, freshExact: 0, freshRounded: 0, cacheMapped: 0, unmapped: 0 }).get(k);
+  // Microinvest по артикули (както в crossFileCheck)
+  const tbl = sections.salesByProduct, ix = (t, c) => t.cols.indexOf(c);
+  for (const x of tbl.monthly.rows) get(x[ix(tbl.monthly, "month")]).sales += x[ix(tbl.monthly, "revenue")];
+  for (const x of tbl.services.rows) if (x[ix(tbl.services, "month")] >= from.slice(0, 7)) get(x[ix(tbl.services, "month")]).sales += x[ix(tbl.services, "revenue")];
+  // приложението: с ръчно въведените приходи (revenue) и само от Microinvest (revenueApi)
+  for (const st of data.stores) {
+    for (const d of buildReport(from, to, st)) {
+      const a = get(d.date.slice(0, 7));
+      for (const c of data.revenueColumns) { a.app += d.revenue[c.id] || 0; a.api += d.revenueApi[c.id] || 0; }
+    }
+  }
+  // запазените продажби (кеш) на обектите-магазини: в колона и без колона
+  for (const date of daysBetween(from, to)) {
+    for (const [o, groups] of Object.entries(data.cache[date]?.byObject || {})) {
+      if (!isStore(o)) continue;
+      const a = get(date.slice(0, 7));
+      for (const [g, v] of Object.entries(groups)) { if (cols.has(columnForGroup(g))) a.cacheMapped += v; else a.unmapped += v; }
+    }
+  }
+  // Microinvest сега (същото изтегляне): точните суми и закръглени по ден, обект и група (както се пазят)
+  const day = new Map();
+  for (const r of freshRows) {
+    const k = `${r.day}|${r.objectId ?? "none"}|${r.groupId ?? "none"}`;
+    day.set(k, (day.get(k) || 0) + Number(r.amount || 0));
+  }
+  for (const [k, v] of day) {
+    const [date, o] = k.split("|"), a = get(date.slice(0, 7));
+    if (isStore(o)) { a.freshExact += v; a.freshRounded += round2(v); } else a.other += v;
+  }
+  const rows = [...m].filter(([month]) => month >= from.slice(0, 7)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([month, a]) => {
+    const pending = a.freshRounded - (a.cacheMapped + a.unmapped);
+    const rounding = (a.freshExact - a.freshRounded) + (a.cacheMapped - a.api) + (a.sales - (a.other + a.freshExact));
+    const manual = a.app - a.api, diff = a.sales - a.app;
+    return [month, q3(a.sales), q3(a.app), q3(diff), q3(a.other), q3(a.unmapped), q3(pending), q3(rounding), q3(manual),
+      q3(diff - (a.other + a.unmapped + pending + rounding - manual))];
+  });
+  const totalRow = ["total", ...rows[0]?.slice(1).map((_, i) => q3(rows.reduce((s, x) => s + x[i + 1], 0))) || []];
+  return {
+    note: "Разликата между продажбите в Microinvest (microinvestSales = salesByProduct, всички обекти) и приходите в приложението (appRevenue), "
+      + "разбита по източници; НЕ е изравнена. difference = otherObjects + unmappedGroups + pendingSalesChanges + rounding − manualRevenue + unexplained. "
+      + "otherObjects — продажби в обекти, които не са магазин; unmappedGroups — групи без колона в приложението; pendingSalesChanges — неприети промени "
+      + "в Microinvest (корекции и прекласифициране); rounding — закръгляне (продажбите се пазят по ден, обект и група с 2 знака); "
+      + "manualRevenue — ръчно въведени приходи вместо тези от Microinvest; unexplained — остатък без обяснение. Сумите са с 3 знака.",
+    cols: ["month", "microinvestSales", "appRevenue", "difference", "otherObjects", "unmappedGroups", "pendingSalesChanges", "rounding", "manualRevenue", "unexplained"],
+    rows: rows.length ? [...rows, totalRow] : [],
+  };
+}
+
 function reconcile(stores, allMonths, from, to, warnings) {
   const checks = [];
   const multi = data.stores.length > 1;
@@ -328,11 +387,35 @@ async function buildAiReport(user = null, now = new Date()) {
   const v2 = await productSections(user, { from, to }, { redact, freshRows });
   for (const c of v2.checks) if (!c.ok) warnings.push(`Проверка ${c.check}: ${c.detail}`);
   // Корекции в Microinvest на вече изтеглени продажби (чакат потвърждение в Настройки)
-  const corr = correctionsStatus(1000);
-  const corrCheck = { check: "salesCorrections", ok: !corr.count, detail: corr.count
+  const corr = correctionsStatus(100000);
+  const rc = corr.reclassifications;
+  const reclassText = rc.count ? ` Отделно: ${rc.count} реда в ${rc.days} дни са прекласифициране между групи (без промяна на приходите по ден и колона) — reclassifications.` : "";
+  const corrCheck = { check: "salesCorrections", ok: !corr.count, detail: (corr.count
     ? `Microinvest е променил вече изтеглени продажби: ${corr.count} реда в ${corr.days} дни, общо ${corr.total.toFixed(2)}. Приходите в приложението са още старите — `
       + "корекциите се прилагат след потвърждение в Настройки. Списъкът: salesCorrections."
-    : "Продажбите, запазени в приложението, съвпадат с Microinvest за целия период." };
+    : "Няма финансови корекции: приходите, запазени в приложението, съвпадат с Microinvest за целия период.") + reclassText };
+  if (corrCheck.ok && rc.count) warnings.push(`Прекласифициране в Microinvest: ${rc.count} реда в ${rc.days} дни — продажби, преместени между групи артикули; `
+    + "приходите по ден и колона не се променят (salesCorrections, kind reclassification).");
+  // Разлика между приложението и Microinvest — видима, по източници, без изравняване
+  const revRec = revenueReconciliation(from, to, freshRows, v2.sections);
+  const RT = revRec.rows.at(-1), RC = (c) => revRec.cols.indexOf(c);
+  const revDiff = RT ? RT[RC("difference")] : 0;
+  const parts = RT ? ["otherObjects", "unmappedGroups", "pendingSalesChanges", "rounding", "manualRevenue", "unexplained"]
+    .filter((c) => Math.abs(RT[RC(c)]) >= 0.001).map((c) => `${c} ${RT[RC(c)]}`) : [];
+  const revCheck = { check: "revenueAppVsMicroinvest", ok: Math.abs(revDiff) < 0.005, informational: true, detail: Math.abs(revDiff) < 0.005
+    ? "Приходите в приложението са равни на продажбите в Microinvest за периода."
+    : `Приходите в приложението се различават от продажбите в Microinvest с ${q3(-revDiff)} (НЕ е изравнено). По източници: ${parts.join(", ") || "—"} (revenueReconciliation).` };
+  if (!revCheck.ok) warnings.push(`Проверка ${revCheck.check}: ${revCheck.detail}`);
+  // Наличност на артикули-услуги (вид 3) — видима, без корекция в Microinvest
+  const INV = v2.sections.inventory.totals, ivx = (c) => INV.cols.indexOf(c);
+  const svc = INV.rows.filter((x) => x[ivx("kind")] === "service" && (x[ivx("qty")] || x[ivx("costValue")]));
+  if (svc.length) {
+    const sv = { products: svc.reduce((a, x) => a + x[ivx("products")], 0), qty: q3(svc.reduce((a, x) => a + x[ivx("qty")], 0)),
+      costValue: round2(svc.reduce((a, x) => a + x[ivx("costValue")], 0)) };
+    v2.sections.dataQuality.serviceStock = { ...sv, note: "Артикули-услуги (вид 3) с наличност в Microinvest — услугите не би трябвало да имат наличност. "
+      + "Стойността е отделно от физическата стока (не е коригирана)." };
+    warnings.push(`Наличност на услуги в Microinvest: ${sv.products} артикула, ${sv.qty} бр., ${sv.costValue.toFixed(2)} € по доставна цена — отделно от физическата стока (dataQuality.serviceStock).`);
+  }
   if (!corrCheck.ok) warnings.push(`Проверка ${corrCheck.check}: ${corrCheck.detail}`);
   // Непълни дни: без изтеглени продажби от Microinvest
   const missingDays = stores.reduce((a, st) => a + st.freshness.daysWithoutMicroinvestData, 0);
@@ -343,7 +426,7 @@ async function buildAiReport(user = null, now = new Date()) {
     || Math.abs(total(m.expenses.byType) - m.expenses.total) > 0.011).map((m) => `${st.name} ${m.month}`));
   const expCheck = { check: "expensesByColumnEqualTotal", ok: !expDiffs.length, detail: expDiffs.length
     ? `Сборът на разходите по колони или по тип не съвпада с общия: ${expDiffs.join(", ")}.` : "Разходите по колони и по тип дават общата сума за всеки месец." };
-  const checks = [...reconciliation.checks, ...v2.checks, corrCheck, completeCheck, expCheck];
+  const checks = [...reconciliation.checks, ...v2.checks, corrCheck, revCheck, completeCheck, expCheck];
   const failed = checks.filter((c) => !c.ok && !c.informational).map((c) => c.check);
   const db = dbStatus();
   const lastFetch = Math.max(0, ...stores.map((s) => Date.parse(s.freshness.lastSuccessfulMicroinvestFetch || 0) || 0));
@@ -417,11 +500,15 @@ async function buildAiReport(user = null, now = new Date()) {
     ...(allStores ? { allStores } : {}),
     ...(stats.transfers.length ? { possibleInternalTransfers: stats.transfers } : {}),
     ...v2.sections,
+    revenueReconciliation: revRec,
     salesCorrections: { checkedAt: corr.checkedAt, count: corr.count, days: corr.days, total: corr.total,
+      reclassifications: rc,
       note: "Разлики между Microinvest сега и продажбите, запазени в приложението (date — денят на продажбата, detectedAt — кога е открита разликата). "
+        + "kind: correction — финансова корекция (count/days/total са само тях); reclassification — прекласифициране: в този ден и обект продажбите само са "
+        + "преместени между групи артикули, без промяна на сумата за деня и по колона (нулева обща разлика за периода не е достатъчна). "
         + "Приходите в приложението и в finance са още със старите стойности (old), докато собственикът не потвърди. manualValueKept — денят има ръчно въведен приход в колоната.",
-      cols: ["date", "obj", "group", "column", "old", "new", "diff", "detectedAt", "manualValueKept"],
-      rows: corr.list.map((c) => [c.date, c.objectId, c.groupId, c.column, c.old, c.new, c.diff, c.detectedAt, c.manualValueKept ? 1 : 0]) },
+      cols: ["date", "obj", "group", "column", "old", "new", "diff", "kind", "detectedAt", "manualValueKept"],
+      rows: corr.list.map((c) => [c.date, c.objectId, c.groupId, c.column, c.old, c.new, c.diff, c.kind, c.detectedAt, c.manualValueKept ? 1 : 0]) },
     warnings,
   };
 }
@@ -470,7 +557,7 @@ function generate(user = null) {
       state = { ...state, at: report.generatedAtUtc, error: null, warnings: report.warnings.length, bytes: Buffer.byteLength(json),
         microinvestOk: true, lastFetch: report.freshness.lastSuccessfulMicroinvestFetch, snapshotId: report.snapshotId,
         validation: report.validationStatus.status, reportState: report.reportState, lastSuccessAt: report.generatedAt,
-        pendingCorrections: correctionsStatus().count,
+        pendingCorrections: correctionsStatus().count, pendingReclassifications: correctionsStatus().reclassifications.count,
         files: Object.fromEntries(Object.entries(out).map(([k, [, text]]) => [k, fileInfo(FILES[k], text)])) };
     } catch (e) {
       const message = e.code ? `${e.code}: ${e.message}` : e.message;
@@ -516,6 +603,7 @@ async function writeStatus() {
     reportState: state.reportState ?? null,
     validationStatus: state.validation ?? null,
     pendingSalesCorrections: state.pendingCorrections ?? null,
+    pendingReclassifications: state.pendingReclassifications ?? null,
     files: state.files ?? null,
     meaning: {
       state: "ok — последното обновяване е успяло, проверките са минали; ok-pending-corrections — успяло, но в Microinvest има неприети промени на "
@@ -523,7 +611,8 @@ async function writeStatus() {
         + "проверки; last-attempt-failed — последното обновяване НЕ е успяло, файловете са от lastSuccessAt (последната валидна снимка); "
         + "no-valid-report — няма успешно обновяване.",
       reportState: REPORT_STATE,
-      pendingSalesCorrections: "Брой неприети корекции към момента на последния опит (може да се различава от този в отчета, ако са приети след него).",
+      pendingSalesCorrections: "Брой неприети финансови корекции към момента на последния опит (може да се различава от този в отчета, ако са приети след него).",
+      pendingReclassifications: "Брой редове прекласифициране между групи (без промяна на приходите) — не правят състоянието ok-pending-corrections.",
     },
     howToVerify: [
       "1. Използвайте само файлове, чийто snapshotId е същият като snapshotId тук. Финансите: crazyphone_finance.json; артикулите: "
