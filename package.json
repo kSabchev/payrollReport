@@ -5,7 +5,7 @@
   "description": "Отчет приходи и разходи с данни от базата на Microinvest Склад Про",
   "main": "server.js",
   "engines": {
-    "node": ">=20.12"
+    "node": ">=22"
   },
   "scripts": {
     "start": "node server.js",
@@ -15,6 +15,6 @@
     "ai-check": "node scripts/ai-check.js"
   },
   "dependencies": {
-    "mssql": "^11.0.2"
+    "mssql": "^12.8.9"
   }
 }

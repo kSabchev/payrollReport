@@ -347,7 +347,8 @@ test("finance: направления, бюджет, остатъци, обор�
       const x = f.months.rows.find((y) => y[FM.store] === st.id && y[FM.month] === m.month);
       assert.equal(x[FM.revenue], m.revenue.total);
       assert.equal(x[FM.expenses], m.expenses.total);
-      assert.equal(x[FM.status], m.complete ? "closed" : "open");
+      // closed — месецът е свършил; текущият е open и в последния си ден (complete в пълния файл е „има всички дни“)
+      assert.equal(x[FM.status], m.month < r.period.to.slice(0, 7) ? "closed" : "open");
     }
   }
   assert.deepEqual(f.revenueColumns.rows.map((x) => x[0]).sort(), ["goods", "phones", "prima", "service"]);
