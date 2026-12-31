@@ -5,7 +5,7 @@
 
 ## Стартиране
 
-Нужен е Node.js 20.12 или по-нов.
+Нужен е Node.js 22 или по-нов (драйверът за SQL Server — tedious 20 — не поддържа по-стари версии).
 
     npm install      # веднъж, инсталира драйвера за SQL Server (mssql)
     npm start        # работа с базата на Microinvest
